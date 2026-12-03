@@ -1,0 +1,116 @@
+import AppKit
+import ApplicationServices
+import Combine
+import UniformTypeIdentifiers
+import Carbon
+import PasteCore
+import PasteInfra
+
+/// 设置窗口状态
+@MainActor
+public final class SettingsViewModel: ObservableObject {
+    @Published public var isRecording = false
+    @Published public var errorMessage: String?
+    @Published public var accessibilityGranted = AXIsProcessTrusted()
+
+    public let settings: AppSettings
+    public let repository: HistoryRepository
+    public let registry: ModuleRegistry
+
+    private var monitor: Any?
+
+    public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry) {
+        self.settings = settings
+        self.repository = repository
+        self.registry = registry
+    }
+
+    public var appVersion: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        return short.flatMap { $0.isEmpty ? nil : $0 } ?? "开发版"
+    }
+
+    // MARK: - 快捷键录制
+
+    public func startRecording() {
+        stopRecording()
+        isRecording = true
+        errorMessage = nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isRecording else { return event }
+            if event.keyCode == kVK_Escape {
+                self.stopRecording()
+                return nil
+            }
+            var modifiers: UInt32 = 0
+            let flags = event.modifierFlags
+            if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+            if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+            if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+            if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+            let hotkey = Hotkey(keyCode: UInt32(event.keyCode), modifiers: modifiers)
+            guard hotkey.isValid else {
+                self.errorMessage = "请至少搭配 ⌘ / ⌥ / ⌃ 中的一个修饰键"
+                return nil
+            }
+            self.settings.hotkey = hotkey
+            self.stopRecording()
+            return nil
+        }
+    }
+
+    public func stopRecording() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        isRecording = false
+    }
+
+    // MARK: - 权限
+
+    public func refreshAccessibility() {
+        accessibilityGranted = AXIsProcessTrusted()
+    }
+
+    public func openAccessibilitySettings() {
+        PasteService.openAccessibilitySettings()
+    }
+
+    // MARK: - 排除应用
+
+    public var sortedExcludedApps: [(id: String, name: String)] {
+        settings.excludedApps
+            .map { (id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    public func addExcludedApp() {
+        let panel = NSOpenPanel()
+        panel.title = "选择要排除的应用"
+        panel.prompt = "排除"
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { continue }
+            let name = (bundle.infoDictionary?["CFBundleDisplayName"] as? String)
+                ?? (bundle.infoDictionary?["CFBundleName"] as? String)
+                ?? url.deletingPathExtension().lastPathComponent
+            settings.excludedApps[id] = name
+        }
+    }
+
+    public func removeExcludedApp(_ id: String) {
+        settings.excludedApps.removeValue(forKey: id)
+    }
+
+    public var moduleSummaries: [(name: String, count: Int)] {
+        registry.modules.values
+            .map { (name: $0.displayName, count: $0.definitions.count) }
+            .sorted { $0.name < $1.name }
+    }
+}

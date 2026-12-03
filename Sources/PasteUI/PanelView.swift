@@ -1,0 +1,178 @@
+import SwiftUI
+import PasteCore
+import PasteInfra
+
+/// 底部浮层面板：搜索栏 + 横向卡片流 + 底部提示
+public struct PanelView: View {
+    @ObservedObject var viewModel: PanelViewModel
+    @FocusState private var searchFocused: Bool
+    @State private var appeared = false
+
+    public init(viewModel: PanelViewModel) {
+        self.viewModel = viewModel
+    }
+
+    public var body: some View {
+        ZStack(alignment: .top) {
+            // 面板玻璃底
+            Color.clear
+                .liquidGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .ignoresSafeArea()
+
+            content.glassContainer(spacing: 6)
+
+            if let entry = viewModel.previewEntry {
+                PreviewOverlay(
+                    entry: entry,
+                    value: $viewModel.previewValue,
+                    isExecuting: viewModel.isExecuting,
+                    onClose: { viewModel.closePreview() },
+                    onConfirm: { viewModel.confirmPreview() },
+                    onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
+                    onDelete: { viewModel.delete(entry) }
+                )
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
+                .zIndex(1)
+            }
+
+            if let notice = viewModel.notice {
+                Text(notice)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(.thickMaterial))
+                    .shadow(radius: 8, y: 3)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scaleEffect(appeared ? 1 : 0.97, anchor: .bottom)
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            searchFocused = true
+            withAnimation(Motion.softSpring) { appeared = true }
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Spacer()
+                searchBar
+                Spacer()
+            }
+            cards
+            hints
+        }
+        .padding(.vertical, 18)
+    }
+
+    // MARK: - 搜索栏
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("搜索剪贴板，或输入「音量」等操作", text: $viewModel.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 17))
+                .focused($searchFocused)
+            if !viewModel.query.isEmpty {
+                Button { viewModel.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .transition(.scale.combined(with: .opacity))
+            }
+            Text("ESC")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+        }
+        .padding(.horizontal, 16)
+        .frame(width: 420, height: 46)
+        .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+    }
+
+    // MARK: - 卡片流
+
+    private var cards: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 22) {
+                    if viewModel.filteredEntries.isEmpty {
+                        emptyState
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    }
+                    ForEach(Array(viewModel.filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                        ClipCard(
+                            entry: entry,
+                            index: index,
+                            isSelected: viewModel.selection == entry.id,
+                            onHover: { viewModel.select(entry.id) },
+                            onActivate: { viewModel.activate(entry) },
+                            onPreview: { viewModel.select(entry.id); viewModel.openPreview() },
+                            onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
+                            onPastePlain: { if case .clip(let item) = entry { viewModel.paste(item, plainText: true) } },
+                            onPin: { viewModel.togglePin(entry) },
+                            onDelete: { viewModel.delete(entry) }
+                        )
+                        .id(entry.id)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .bottom).combined(with: .opacity),
+                            removal: .scale(scale: 0.9).combined(with: .opacity)
+                        ))
+                    }
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, 14)
+                .animation(Motion.spring, value: viewModel.filteredEntries.map(\.id))
+            }
+            .onChange(of: viewModel.selection) { _, id in
+                guard let id else { return }
+                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: viewModel.query.isEmpty ? "clipboard" : "magnifyingglass")
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(.secondary)
+                .symbolRenderingMode(.hierarchical)
+            Text(viewModel.query.isEmpty ? "还没有剪贴板记录" : "没有匹配的卡片")
+                .font(.system(size: 16))
+                .foregroundStyle(.secondary)
+            Text(viewModel.query.isEmpty ? "复制任意内容后会出现在这里" : "换个关键词试试")
+                .font(.system(size: 13))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(width: 640, height: 256)
+    }
+
+    private var hints: some View {
+        HStack(spacing: 20) {
+            hint("←→", "选择")
+            hint("↵", "粘贴 / 执行")
+            hint("空格", "预览")
+            hint("⌘⌫", "删除")
+            hint("⌘1–9", "快速粘贴")
+        }
+    }
+
+    private func hint(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 5) {
+            Text(key)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
+            Text(label).font(.system(size: 11))
+        }
+        .foregroundStyle(.secondary)
+    }
+}

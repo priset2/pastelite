@@ -1,0 +1,158 @@
+import AppKit
+import ImageIO
+import PasteCore
+import PasteInfra
+
+/// 类型配色与符号
+enum Palette {
+    static func color(for kind: ClipKind) -> Color {
+        switch kind {
+        case .text: return Color(red: 0.95, green: 0.40, blue: 0.36)
+        case .link: return Color(red: 0.50, green: 0.40, blue: 0.98)
+        case .image: return Color(red: 0.30, green: 0.53, blue: 0.96)
+        case .file: return Color(red: 0.98, green: 0.62, blue: 0.20)
+        }
+    }
+
+    /// 动作卡片（配置 / 状态）统一色
+    static let action = Color(red: 0.18, green: 0.66, blue: 0.58)
+
+    static func symbol(for kind: ClipKind) -> String {
+        switch kind {
+        case .text: return "text.alignleft"
+        case .link: return "link"
+        case .image: return "photo"
+        case .file: return "doc"
+        }
+    }
+}
+
+/// 来源应用图标缓存
+@MainActor
+final class SourceIconProvider {
+    static let shared = SourceIconProvider()
+    private let cache = NSCache<NSString, NSImage>()
+    private let fallback = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!
+        .withSymbolConfiguration(.init(pointSize: 22, weight: .regular))!
+
+    func icon(for item: ClipItem) -> NSImage {
+        guard let bundleID = item.sourceBundleID else { return fallback }
+        if let cached = cache.object(forKey: bundleID as NSString) { return cached }
+        let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            .map { NSWorkspace.shared.icon(forFile: $0.path) } ?? fallback
+        cache.setObject(image, forKey: bundleID as NSString)
+        return image
+    }
+
+    func fileIcon(for path: String) -> NSImage {
+        NSWorkspace.shared.icon(forFile: path)
+    }
+}
+
+/// 图片缩略图：用 ImageIO 按目标尺寸解码，避免大图占内存
+final class ThumbnailProvider: @unchecked Sendable {
+    static let shared = ThumbnailProvider()
+    private let cache = NSCache<NSString, NSImage>()
+
+    init() { cache.countLimit = 300 }
+
+    func thumbnail(fileName: String, maxPixel: CGFloat = 400) -> NSImage? {
+        let key = "\(fileName)@\(Int(maxPixel))" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        let url = AppPaths.images.appendingPathComponent(fileName)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel * 2,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width / 2, height: cgImage.height / 2))
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
+import SwiftUI
+
+/// 来源应用图标（圆形），贴在卡片右上角
+struct SourceAppIcon: View {
+    let item: ClipItem
+    var size: CGFloat = 38
+    @State private var icon: NSImage?
+
+    var body: some View {
+        Group {
+            if let icon {
+                Image(nsImage: icon).resizable().scaledToFit()
+            } else {
+                Image(systemName: "app.dashed")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(size * 0.1)
+        .frame(width: size, height: size)
+        // 图标放在卡片头部渐变之上，使用实色圆片而非玻璃，避免与卡片玻璃同层融合
+        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+        .task(id: item.sourceBundleID) {
+            icon = SourceIconProvider.shared.icon(for: item)
+        }
+        .help(item.sourceName ?? "未知来源")
+    }
+}
+
+// MARK: - Liquid Glass
+
+extension View {
+    /// macOS 26+ 使用原生 Liquid Glass；旧系统回退到材质。
+    /// `glassEffect` 把玻璃锚定在视图边界后方，相当于一个带形状的背景。
+    @ViewBuilder
+    func liquidGlass<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false,
+                                fallback: AnyShapeStyle = AnyShapeStyle(.ultraThinMaterial)) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(Self.makeGlass(tint: tint, interactive: interactive), in: shape)
+        } else {
+            self.background(shape.fill(fallback))
+        }
+    }
+}
+
+extension View {
+    @available(macOS 26.0, *)
+    private static func makeGlass(tint: Color?, interactive: Bool) -> Glass {
+        var glass = Glass.regular
+        if let tint { glass = glass.tint(tint) }
+        if interactive { glass = glass.interactive(true) }
+        return glass
+    }
+
+    /// macOS 26+ 用 GlassEffectContainer 把相邻玻璃合并采样；旧系统直接返回内容
+    @ViewBuilder
+    func glassContainer(spacing: CGFloat = 24) -> some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else {
+            self
+        }
+    }
+
+    /// 悬浮时的呼吸符号效果（macOS 15+）
+    @ViewBuilder
+    func breatheSymbol(isActive: Bool) -> some View {
+        if #available(macOS 15.0, *) {
+            self.symbolEffect(.breathe, isActive: isActive)
+        } else {
+            self
+        }
+    }
+}
+
+/// 弹性动画，统一面板内的交互手感
+enum Motion {
+    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.72)
+    static let softSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
+    static let quick = Animation.easeOut(duration: 0.15)
+}
