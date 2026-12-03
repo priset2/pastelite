@@ -1,0 +1,14 @@
+# 构建产物
+.build/
+build/
+*.icns
+!Resources/AppIcon.icns
+
+# Xcode / SPM
+*.xcodeproj/
+*.xcworkspace/
+.swiftpm/
+*.xcuserdatad/
+
+# 系统
+.DS_Store
