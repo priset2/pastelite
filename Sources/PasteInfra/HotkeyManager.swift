@@ -70,30 +70,55 @@ public final class HotkeyManager {
     }
 }
 
-/// 虚拟键码 → 当前键盘布局下的显示字符
+/// 虚拟键码 → 显示字符
+/// 中文等输入法下 TIS 可能取不到 Unicode 键盘布局数据，因此以 ANSI 键码表为主，TIS 仅作补充。
 enum KeyCharacter {
-    private static let fallback: [UInt32: String] = [
-        UInt32(kVK_Space): "空格", UInt32(kVK_Return): "↵", UInt32(kVK_Tab): "⇥",
-        UInt32(kVK_Delete): "⌫", UInt32(kVK_Escape): "⎋", UInt32(kVK_LeftArrow): "←",
-        UInt32(kVK_RightArrow): "→", UInt32(kVK_UpArrow): "↑", UInt32(kVK_DownArrow): "↓",
+    private static let ansiTable: [UInt32: String] = [
+        UInt32(kVK_ANSI_A): "A", UInt32(kVK_ANSI_S): "S", UInt32(kVK_ANSI_D): "D", UInt32(kVK_ANSI_F): "F",
+        UInt32(kVK_ANSI_G): "G", UInt32(kVK_ANSI_H): "H", UInt32(kVK_ANSI_J): "J", UInt32(kVK_ANSI_K): "K",
+        UInt32(kVK_ANSI_L): "L", UInt32(kVK_ANSI_Z): "Z", UInt32(kVK_ANSI_X): "X", UInt32(kVK_ANSI_C): "C",
+        UInt32(kVK_ANSI_V): "V", UInt32(kVK_ANSI_B): "B", UInt32(kVK_ANSI_N): "N", UInt32(kVK_ANSI_M): "M",
+        UInt32(kVK_ANSI_Q): "Q", UInt32(kVK_ANSI_W): "W", UInt32(kVK_ANSI_E): "E", UInt32(kVK_ANSI_R): "R",
+        UInt32(kVK_ANSI_T): "T", UInt32(kVK_ANSI_Y): "Y", UInt32(kVK_ANSI_U): "U", UInt32(kVK_ANSI_I): "I",
+        UInt32(kVK_ANSI_O): "O", UInt32(kVK_ANSI_P): "P",
+        UInt32(kVK_ANSI_0): "0", UInt32(kVK_ANSI_1): "1", UInt32(kVK_ANSI_2): "2", UInt32(kVK_ANSI_3): "3",
+        UInt32(kVK_ANSI_4): "4", UInt32(kVK_ANSI_5): "5", UInt32(kVK_ANSI_6): "6", UInt32(kVK_ANSI_7): "7",
+        UInt32(kVK_ANSI_8): "8", UInt32(kVK_ANSI_9): "9",
+        UInt32(kVK_ANSI_Semicolon): ";", UInt32(kVK_ANSI_Quote): "'", UInt32(kVK_ANSI_Grave): "`",
+        UInt32(kVK_ANSI_Comma): ",", UInt32(kVK_ANSI_Period): ".", UInt32(kVK_ANSI_Slash): "/",
+        UInt32(kVK_ANSI_Backslash): "\\", UInt32(kVK_ANSI_LeftBracket): "[", UInt32(kVK_ANSI_RightBracket): "]",
+        UInt32(kVK_ANSI_KeypadDecimal): ".", UInt32(kVK_ANSI_KeypadMultiply): "*", UInt32(kVK_ANSI_KeypadPlus): "+",
+        UInt32(kVK_ANSI_KeypadDivide): "/", UInt32(kVK_ANSI_KeypadEnter): "↵", UInt32(kVK_ANSI_KeypadEquals): "=",
+        UInt32(kVK_Space): "空格", UInt32(kVK_Return): "↵", UInt32(kVK_Tab): "⇥", UInt32(kVK_Delete): "⌫",
+        UInt32(kVK_Escape): "⎋", UInt32(kVK_LeftArrow): "←", UInt32(kVK_RightArrow): "→",
+        UInt32(kVK_UpArrow): "↑", UInt32(kVK_DownArrow): "↓", UInt32(kVK_Home): "↖", UInt32(kVK_End): "↘",
+        UInt32(kVK_PageUp): "⇞", UInt32(kVK_PageDown): "⇟", UInt32(kVK_ForwardDelete): "⌦",
+        UInt32(kVK_F1): "F1", UInt32(kVK_F2): "F2", UInt32(kVK_F3): "F3", UInt32(kVK_F4): "F4",
+        UInt32(kVK_F5): "F5", UInt32(kVK_F6): "F6", UInt32(kVK_F7): "F7", UInt32(kVK_F8): "F8",
+        UInt32(kVK_F9): "F9", UInt32(kVK_F10): "F10", UInt32(kVK_F11): "F11", UInt32(kVK_F12): "F12",
     ]
 
     static func string(for keyCode: UInt32) -> String {
-        if let current = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() {
-            if let layoutData = TISGetInputSourceProperty(current, kTISPropertyUnicodeKeyLayoutData)?
-                .assumingMemoryBound(to: UCKeyboardLayout.self) {
-                var deadKeyState: UInt32 = 0
-                let maxLength = 4
-                var length = 0
-                var characters = [UniChar](repeating: 0, count: maxLength)
-                let status = UCKeyTranslate(layoutData, UInt16(keyCode), UInt16(kUCKeyActionDisplay), 0,
-                                           UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit),
-                                           &deadKeyState, maxLength, &length, &characters)
-                if status == noErr, length > 0 {
-                    return String(utf16CodeUnits: characters, count: length).uppercased()
-                }
-            }
+        if let character = ansiTable[keyCode] { return character }
+        if let translated = translate(keyCode, source: TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()) {
+            return translated
         }
-        return fallback[keyCode] ?? "键(\(keyCode))"
+        return "键(\(keyCode))"
+    }
+
+    /// 通过当前键盘布局翻译（非 ANSI 键位时使用）
+    private static func translate(_ keyCode: UInt32, source: TISInputSource?) -> String? {
+        guard let source,
+              let layoutData = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)?
+                .assumingMemoryBound(to: UCKeyboardLayout.self) else { return nil }
+        var deadKeyState: UInt32 = 0
+        let maxLength = 4
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: maxLength)
+        let status = UCKeyTranslate(layoutData, UInt16(keyCode), UInt16(kUCKeyActionDisplay), 0,
+                                   UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                                   &deadKeyState, maxLength, &length, &characters)
+        guard status == noErr, length > 0 else { return nil }
+        return String(utf16CodeUnits: characters, count: length).uppercased()
     }
 }
