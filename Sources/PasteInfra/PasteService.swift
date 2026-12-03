@@ -1,0 +1,100 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import PasteCore
+
+/// 把条目写回剪贴板并模拟 ⌘V 粘贴到目标应用。
+@MainActor
+public protocol PasteExecuting: AnyObject {
+    func write(_ item: ClipItem, plainText: Bool)
+    func paste(into application: NSRunningApplication?) async throws
+}
+
+@MainActor
+public final class PasteService: PasteExecuting {
+    public enum PasteError: LocalizedError {
+        case accessibilityDenied
+        case noTargetApplication
+
+        public var errorDescription: String? {
+            switch self {
+            case .accessibilityDenied:
+                return "PasteLite 需要「辅助功能」权限，才能把内容粘贴到其他应用。"
+            case .noTargetApplication:
+                return "没有可以粘贴的目标应用。"
+            }
+        }
+    }
+
+    /// 写入剪贴板后回调（用于让监听器跳过自己写入的变化）
+    public var onWrite: (() -> Void)?
+
+    private let imageStore: ImageStore
+
+    public init(imageStore: ImageStore) {
+        self.imageStore = imageStore
+    }
+
+    public static func write(to pasteboard: NSPasteboard, item: ClipItem, imageStore: ImageStore, plainText: Bool) {
+        pasteboard.clearContents()
+        switch item.kind {
+        case .text:
+            pasteboard.setString(item.text ?? "", forType: .string)
+        case .link:
+            let url = item.urlString ?? item.text ?? ""
+            pasteboard.setString(url, forType: .string)
+            if !plainText { pasteboard.setString(url, forType: .URL) }
+        case .image:
+            guard let name = item.imageFileName,
+                  let data = try? Data(contentsOf: imageStore.url(for: name)),
+                  let image = NSImage(data: data) else { return }
+            pasteboard.setData(data, forType: .png)
+            pasteboard.writeObjects([image])
+        case .file:
+            let urls = item.filePaths.compactMap { URL(fileURLWithPath: $0) }
+            pasteboard.writeObjects(urls as [NSURL])
+        }
+    }
+
+    public func write(_ item: ClipItem, plainText: Bool) {
+        Self.write(to: .general, item: item, imageStore: imageStore, plainText: plainText)
+        onWrite?()
+    }
+
+    public func paste(into application: NSRunningApplication?) async throws {
+        guard AXIsProcessTrusted() else { throw PasteError.accessibilityDenied }
+        guard let application else { throw PasteError.noTargetApplication }
+
+        application.activate(from: .current, options: [])
+
+        // 等待目标应用真正成为前台，再发送按键；最多等 0.6 s
+        for _ in 0..<20 {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier { break }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier else {
+            throw PasteError.noTargetApplication
+        }
+        try await Task.sleep(nanoseconds: 60_000_000)
+        Self.postCommandV()
+        Log.paste.debug("posted ⌘V to \(application.bundleIdentifier ?? "?", privacy: .public)")
+    }
+
+    static func postCommandV() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let key = CGKeyCode(kVK_ANSI_V)
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) {
+            down.flags = .maskCommand
+            down.post(tap: .cgAnnotatedSessionEventTap)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) {
+            up.flags = .maskCommand
+            up.post(tap: .cgAnnotatedSessionEventTap)
+        }
+    }
+
+    public static func openAccessibilitySettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        NSWorkspace.shared.open(url)
+    }
+}

@@ -1,0 +1,117 @@
+import AppKit
+import Carbon
+import ServiceManagement
+import Combine
+import PasteCore
+
+/// 全局热键（keyCode 为虚拟键码，modifiers 为 Carbon 修饰键位）
+public struct Hotkey: Codable, Hashable, Sendable {
+    public var keyCode: UInt32
+    public var modifiers: UInt32
+
+    public init(keyCode: UInt32, modifiers: UInt32) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+    }
+
+    public static let `default` = Hotkey(
+        keyCode: UInt32(kVK_ANSI_V),
+        modifiers: UInt32(cmdKey | shiftKey)
+    )
+
+    /// 修饰键符号（⌃⌥⇧⌘），纯函数
+    public var modifierString: String {
+        var result = ""
+        if modifiers & UInt32(controlKey) != 0 { result += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { result += "⌥" }
+        if modifiers & UInt32(shiftKey) != 0 { result += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { result += "⌘" }
+        return result
+    }
+
+    /// 完整显示，如 "⇧⌘V"。依赖当前键盘布局，需在有窗口服务的应用进程中调用。
+    public var displayString: String {
+        modifierString + KeyCharacter.string(for: keyCode)
+    }
+
+    /// 至少需要 ⌘/⌃/⌥ 之一，避免与普通打字冲突
+    public var isValid: Bool {
+        modifiers & UInt32(cmdKey | controlKey | optionKey) != 0
+    }
+}
+
+@MainActor
+public final class AppSettings: ObservableObject {
+    private enum Keys {
+        static let hotkey = "hotkey"
+        static let historyLimit = "historyLimit"
+        static let launchAtLogin = "launchAtLogin"
+        static let excludedApps = "excludedApps"
+    }
+
+    private let defaults: UserDefaults
+
+    @Published public var hotkey: Hotkey {
+        didSet {
+            defaults.set(try? JSONEncoder().encode(hotkey), forKey: Keys.hotkey)
+            if oldValue != hotkey { onHotkeyChanged?(hotkey) }
+        }
+    }
+    @Published public var historyLimit: Int {
+        didSet { defaults.set(historyLimit, forKey: Keys.historyLimit) }
+    }
+    @Published public var launchAtLogin: Bool {
+        didSet {
+            defaults.set(launchAtLogin, forKey: Keys.launchAtLogin)
+            do { try LaunchAtLogin.set(launchAtLogin) } catch {
+                Log.app.error("设置开机启动失败: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+    /// 排除应用：bundleID → 显示名
+    @Published public var excludedApps: [String: String] {
+        didSet { defaults.set(excludedApps, forKey: Keys.excludedApps) }
+    }
+
+    /// 热键变化时回调，由 AppDelegate 重新注册
+    public var onHotkeyChanged: ((Hotkey) -> Void)?
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Keys.hotkey), let hotkey = try? JSONDecoder().decode(Hotkey.self, from: data), hotkey.isValid {
+            self.hotkey = hotkey
+        } else {
+            self.hotkey = .default
+        }
+        let storedLimit = defaults.integer(forKey: Keys.historyLimit)
+        self.historyLimit = storedLimit > 0 ? storedLimit : 500
+        self.launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
+        self.excludedApps = defaults.dictionary(forKey: Keys.excludedApps) as? [String: String] ?? [:]
+    }
+
+    public func isExcluded(bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return excludedApps[bundleID] != nil
+    }
+
+    public static let limitChoices = [100, 200, 500, 1000, 2000]
+}
+
+enum LaunchAtLogin {
+    static func set(_ enabled: Bool) throws {
+        if enabled {
+            if SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() }
+        } else {
+            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+        }
+    }
+}
+
+/// 应用数据目录
+public enum AppPaths {
+    public static var applicationSupport: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return base.appendingPathComponent("PasteLite", isDirectory: true)
+    }
+    public static var images: URL { applicationSupport.appendingPathComponent("Images", isDirectory: true) }
+}
