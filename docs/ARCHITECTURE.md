@@ -11,6 +11,8 @@ PasteLite/
 │   │   ├── HistoryPolicy.swift   #   去重、置顶保留、限额淘汰
 │   │   ├── RelativeTime.swift    #   相对时间文案
 │   │   ├── HistoryPersisting.swift   # 历史持久化协议（扩展点）
+│   │   ├── ColorHex.swift        #   sRGB 十六进制解析 / 格式化
+│   │   ├── SyncMerge.swift       #   ★ 多设备合并纯函数（指纹去重、墓碑、置顶取或、限额）
 │   │   └── Action.swift          #   ★ 一切皆卡片：ActionDefinition / ActionParameter /
 │   │                             #     ActionInstance / ActionCard / ActionError /
 │   │                             #     ActionModule 协议 / ModuleRegistry
@@ -20,11 +22,13 @@ PasteLite/
 │   │   ├── ClipItemFactory.swift #   Payload → ClipItem（图片落盘、SHA256 去重）
 │   │   ├── ImageStore.swift      #   图片目录管理
 │   │   ├── JSONHistoryStore.swift#   JSON 原子写入（实现 HistoryPersisting）
-│   │   ├── JSONActionStore.swift #   动作卡持久化（基于通用 JSONFileStore）
-│   │   ├── HistoryRepository.swift#  items + actionCards，去抖保存
+│   │   ├── JSONActionStore.swift #   动作卡持久化 + 通用 JSONFileStore（带写锁）
+│   │   ├── SyncStore.swift       #   ★ TombstoneStore 删除记录、SyncSnapshot 设备快照
+│   │   ├── HistoryRepository.swift#  items + actionCards + tombstones，去抖保存，mergeSynced
 │   │   ├── PasteService.swift    #   写回剪贴板 + CGEvent 模拟 ⌘V（PasteExecuting）
 │   │   ├── AppSettings.swift     #   UserDefaults：热键 / 限额 / 开机启动 / 排除应用
 │   │   ├── HotkeyManager.swift   #   Carbon 全局热键 + KeyCharacter 键帽显示
+│   │   ├── ICloudSync.swift      #   ★ iCloud 云盘同步服务 + inbox 收件箱导入
 │   │   └── SystemActionsModule.swift  # ★ 内置模块：system.volume（osascript）
 │   ├── PasteUI/                  # 界面层：SwiftUI
 │   │   ├── Theme.swift           #   调色板、来源图标、缩略图、liquidGlass 适配、Motion 动画常量
@@ -76,6 +80,35 @@ Core 不知道 AppKit；Infra 不知道 SwiftUI；UI 通过协议/回调和 Infr
 | `SystemActionsModule` | 内置示例：`system.volume` → osascript `set volume` |
 
 新增一个动作 = 新建一个 `ActionModule` 实现 + 在 `AppContainer` 注册一行，UI 零改动。
+
+## 内容类型与写回（`ClipboardReader` / `PasteService`）
+
+读取优先级：文件 → 颜色 → PDF → 链接 → 富文本 → 位图 → 文本。
+
+| 类型 | 读取 | 写回 |
+|---|---|---|
+| 文本 / 链接 | `string` / `URL` | 原样；链接同时写 `URL` 类型 |
+| 富文本 | `string` + `rtf` / `html` 数据（各 ≤ 1 MB） | 声明类型后写回；纯文本模式只写 `string` |
+| 颜色 | `NSColor`（`com.apple.cocoa.pasteboard.color`） | `writeObjects([NSColor])` + 十六进制文本 |
+| 位图 | PNG 直接用；TIFF/JPEG/GIF/HEIC/BMP 经 `NSImage` 重编码 PNG；超 8 MB 降采样 | PNG + `NSImage` |
+| PDF | `public.pdf` 数据 ≤ 20 MB，落盘到附件目录，PDFKit 取页数 | 文件 URL + PDF 数据 |
+| 文件 / 文件夹 | `NSURL`（仅 file URL） | `writeObjects(urls)` |
+
+## iCloud 同步（`ICloudSyncService`）
+
+目录 `~/Library/Mobile Documents/com~apple~CloudDocs/PasteLite/`：
+
+```
+devices/<设备ID>.json   本机快照（≤1000 条可同步卡片 + 本机墓碑）
+Images/<摘要>.png       ≤ 2 MB 图片按内容摘要命名，多设备共享
+inbox/                  iPhone「快捷指令」投递箱，导入后移入 done/
+```
+
+- 触发：启动、历史变化去抖 5 s、每 60 s。
+- 流程：读其它设备快照 → 拉取远端图片 → `SyncMerge.merge` → 写本机快照并导出小图片 → 导入 inbox。
+- 删除用墓碑（`tombstones.json`）传播；重新复制同内容视为恢复。
+- 未登录 iCloud 时 `iCloudRoot()` 为 nil，功能自动关闭并在设置页提示。
+- 通用剪贴板：PasteLite 不干预系统 Handoff，iPhone 内容在 Mac 粘贴一次后即进入历史。
 
 ## Liquid Glass 适配（`Theme.swift`）
 
