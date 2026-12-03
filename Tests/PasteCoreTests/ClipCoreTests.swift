@@ -159,3 +159,76 @@ import Testing
         #expect(decoded[0].kind == .image)
     }
 }
+
+@Suite("颜色十六进制") struct ColorHexTests {
+    @Test("解析与格式化互逆") func roundTrip() {
+        let rgb = ColorHex.parse("#FF8800")!
+        #expect(abs(rgb.red - 1) < 0.001 && abs(rgb.green - 136.0 / 255) < 0.001 && rgb.blue == 0)
+        #expect(ColorHex.format(red: rgb.red, green: rgb.green, blue: rgb.blue) == "#FF8800")
+    }
+
+    @Test("非法输入返回 nil") func invalid() {
+        #expect(ColorHex.parse("#12345") == nil)
+        #expect(ColorHex.parse("zzzzzz") == nil)
+    }
+}
+
+@Suite("多设备合并") struct SyncMergeTests {
+    private func item(_ text: String, daysAgo: Int = 0, pinned: Bool = false) -> ClipItem {
+        ClipItem(createdAt: Date(timeIntervalSinceNow: -Double(daysAgo) * 86400), kind: .text, text: text, isPinned: pinned)
+    }
+
+    @Test("新条目按时间合入，重复指纹去重") func mergesByFingerprint() {
+        let result = SyncMerge.merge(local: [item("a", daysAgo: 1), item("b", daysAgo: 2)],
+                                     remote: [item("b"), item("c", daysAgo: 3)],
+                                     tombstones: [], limit: 100)
+        #expect(result.added == 1)
+        #expect(result.items.map(\.text) == ["a", "b", "c"])
+    }
+
+    @Test("墓碑中的条目不会回来") func respectsTombstones() {
+        let result = SyncMerge.merge(local: [], remote: [item("gone")], tombstones: ["text:gone"], limit: 100)
+        #expect(result.items.isEmpty && result.added == 0)
+    }
+
+    @Test("本地已有条目保留，置顶取或") func keepsLocalAndPins() {
+        let result = SyncMerge.merge(local: [item("x", daysAgo: 1)], remote: [item("x", pinned: true)],
+                                     tombstones: [], limit: 100)
+        #expect(result.added == 0)
+        #expect(result.items.first?.isPinned == true)
+    }
+
+    @Test("置顶在前且受限额约束") func trimsToLimit() {
+        let result = SyncMerge.merge(local: [item("1"), item("2"), item("p", pinned: true)],
+                                     remote: [item("3"), item("4")], tombstones: [], limit: 3)
+        #expect(result.items.count == 3)
+        #expect(result.items.first?.text == "p")
+    }
+
+    @Test("新类型可同步，文件不可") func syncableKinds() {
+        #expect(ClipKind.richText.isSyncable && ClipKind.color.isSyncable && ClipKind.pdf.isSyncable)
+        #expect(!ClipKind.file.isSyncable)
+    }
+}
+
+@Suite("富内容模型") struct RichItemTests {
+    @Test("富文本卡片展示文本") func richDisplay() {
+        let item = ClipItem(kind: .richText, text: "hi", richTextData: Data([1]), htmlData: nil)
+        #expect(item.headline == "富文本" && item.body == "hi")
+        #expect(item.footer.contains("保留格式"))
+        #expect(item.fingerprint.hasPrefix("rich:"))
+    }
+
+    @Test("颜色与 PDF 卡片") func colorAndPDF() {
+        let color = ClipItem(kind: .color, text: "#112233", colorHex: "#112233")
+        #expect(color.fingerprint == "color:#112233" && color.body == "#112233")
+        let pdf = ClipItem(kind: .pdf, pdfFileName: "a.pdf", pdfPageCount: 3)
+        #expect(pdf.footer == "3 页" && pdf.headline == "PDF")
+    }
+
+    @Test("JSON 编解码保留格式数据") func codable() throws {
+        let item = ClipItem(kind: .richText, text: "hi", richTextData: Data("rtf".utf8), htmlData: Data("<b>".utf8))
+        let decoded = try JSONDecoder().decode(ClipItem.self, from: JSONEncoder().encode(item))
+        #expect(decoded.richTextData == item.richTextData && decoded.htmlData == item.htmlData)
+    }
+}

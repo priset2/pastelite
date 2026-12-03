@@ -4,7 +4,10 @@ import Foundation
 public enum ClipKind: String, Codable, Sendable, CaseIterable {
     case text
     case link
+    case richText
+    case color
     case image
+    case pdf
     case file
 
     /// 卡片头部显示的类型名
@@ -12,10 +15,16 @@ public enum ClipKind: String, Codable, Sendable, CaseIterable {
         switch self {
         case .text: return "文本"
         case .link: return "链接"
+        case .richText: return "富文本"
+        case .color: return "颜色"
         case .image: return "图片"
+        case .pdf: return "PDF"
         case .file: return "文件"
         }
     }
+
+    /// 该类型是否可以跨设备同步（文件卡记录的是本机绝对路径，不可同步）
+    public var isSyncable: Bool { self != .file }
 }
 
 /// 一条剪贴板历史
@@ -33,6 +42,15 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
     public var imageFileName: String?
     public var imageWidth: Int?
     public var imageHeight: Int?
+
+    /// 富文本：保留的 RTF / HTML 原始数据，粘贴时原样还原
+    public var richTextData: Data?
+    public var htmlData: Data?
+    /// 颜色：sRGB 十六进制，如 #FF8800
+    public var colorHex: String?
+    /// PDF：存储在图片目录中的文件名及页数
+    public var pdfFileName: String?
+    public var pdfPageCount: Int?
 
     /// 文件：绝对路径列表
     public var filePaths: [String]
@@ -56,6 +74,11 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         imageFileName: String? = nil,
         imageWidth: Int? = nil,
         imageHeight: Int? = nil,
+        richTextData: Data? = nil,
+        htmlData: Data? = nil,
+        colorHex: String? = nil,
+        pdfFileName: String? = nil,
+        pdfPageCount: Int? = nil,
         filePaths: [String] = [],
         contentDigest: String? = nil,
         sourceBundleID: String? = nil,
@@ -70,6 +93,11 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         self.imageFileName = imageFileName
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
+        self.richTextData = richTextData
+        self.htmlData = htmlData
+        self.colorHex = colorHex
+        self.pdfFileName = pdfFileName
+        self.pdfPageCount = pdfPageCount
         self.filePaths = filePaths
         self.contentDigest = contentDigest
         self.sourceBundleID = sourceBundleID
@@ -82,7 +110,10 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         switch kind {
         case .text: return "text:" + (text ?? "")
         case .link: return "link:" + (urlString ?? text ?? "")
+        case .richText: return "rich:" + (richTextData?.base64EncodedString() ?? htmlData?.base64EncodedString() ?? text ?? "")
+        case .color: return "color:" + (colorHex ?? "")
         case .image: return "image:" + (contentDigest ?? imageFileName ?? "")
+        case .pdf: return "pdf:" + (contentDigest ?? pdfFileName ?? "")
         case .file: return "file:" + filePaths.joined(separator: "|")
         }
     }
@@ -104,8 +135,14 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
             return text ?? ""
         case .link:
             return urlString ?? text ?? ""
+        case .richText:
+            return text ?? ""
+        case .color:
+            return colorHex ?? ""
         case .image:
             return ""
+        case .pdf:
+            return pdfFileName.map { ($0 as NSString).lastPathComponent } ?? ""
         case .file:
             return filePaths.map { ($0 as NSString).lastPathComponent }.joined(separator: "\n")
         }
@@ -120,9 +157,17 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         case .link:
             guard let urlString else { return "" }
             return URL(string: urlString)?.host ?? urlString
+        case .richText:
+            let count = text?.count ?? 0
+            return count > 0 ? "\(count) 个字符 · 保留格式" : "保留格式"
+        case .color:
+            return colorHex ?? ""
         case .image:
             if let w = imageWidth, let h = imageHeight { return "\(w) × \(h)" }
             return ""
+        case .pdf:
+            if let pages = pdfPageCount { return "\(pages) 页" }
+            return "PDF 文档"
         case .file:
             guard let first = filePaths.first else { return "" }
             return (first as NSString).deletingLastPathComponent

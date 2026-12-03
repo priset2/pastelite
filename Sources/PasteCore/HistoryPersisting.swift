@@ -15,4 +15,5 @@ public enum Log {
     public static let clipboard = Logger(subsystem: subsystem, category: "clipboard")
     public static let storage = Logger(subsystem: subsystem, category: "storage")
     public static let paste = Logger(subsystem: subsystem, category: "paste")
+    public static let sync = Logger(subsystem: subsystem, category: "sync")
 }
