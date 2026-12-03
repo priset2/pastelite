@@ -1,0 +1,36 @@
+# PasteLite
+
+面向 macOS 的轻量剪贴板历史工具。原生 Swift / SwiftUI，无第三方依赖，安装包约 3 MB。
+
+## 特性（P1）
+
+- **底部卡片流面板**：⇧⌘V 呼出，横向浏览剪贴板历史，`⌘1–9` 快速选择，`回车` 粘贴，`空格` 预览，`⌘⌫` 删除，`Esc` 关闭。
+- **搜索**：按内容、来源应用搜索；也可直接输入动作名（如「音量」）。
+- **一切皆卡片**：可执行的操作（如调节音量）和剪贴板内容一样是卡片——搜索到动作卡，调整参数，回车即"粘贴=执行"。执行过的实例可保存、再次执行。
+- **Liquid Glass**：macOS 26 使用系统原生玻璃材质，旧系统回退材质。
+- **主界面 + 设置**：状态、统计、最近记录、模块、权限一览；通用 / 快捷键 / 隐私 / 模块 / 关于。
+- **隐私**：忽略密码管理器标记的 concealed / transient 类型，可排除指定应用。
+
+## 构建
+
+只需 Command Line Tools（无需 Xcode）：
+
+```bash
+scripts/build-app.sh        # 产物 build/PasteLite.app
+scripts/build-app.sh --run  # 构建并启动
+scripts/test.sh             # 运行测试（swift-testing）
+```
+
+首次粘贴到其它应用需在「系统设置 → 隐私与安全性 → 辅助功能」中允许 PasteLite。
+
+## 目录
+
+```
+Sources/PasteCore   领域模型（纯 Swift）
+Sources/PasteInfra  AppKit / Carbon / 持久化 / 动作模块
+Sources/PasteUI     SwiftUI 界面
+Sources/PasteLite   应用入口与依赖组装
+docs/               PLAN · ARCHITECTURE · ROADMAP
+```
+
+详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/ROADMAP.md](docs/ROADMAP.md)。

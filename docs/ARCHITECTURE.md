@@ -5,41 +5,51 @@ PasteLite/
 ├── Package.swift                 # SPM 清单：4 个产品 target + 2 个测试 target
 ├── Sources/
 │   ├── PasteCore/                # 领域层：纯 Swift，无 UI / AppKit 依赖
-│   │   ├── ClipItem.swift        #   条目模型 + 派生展示文本（headline / body / footer）
+│   │   ├── ClipItem.swift        #   剪贴板条目模型 + 派生展示文本
 │   │   ├── ClipPayload.swift     #   从剪贴板读出的原始载荷
-│   │   ├── ClipKindClassifier.swift  # 文本 vs 链接判定
+│   │   ├── ClipKindClassifier.swift  # 文本 / 链接 / 图片 / 文件 判定
 │   │   ├── HistoryPolicy.swift   #   去重、置顶保留、限额淘汰
 │   │   ├── RelativeTime.swift    #   相对时间文案
-│   │   └── HistoryPersisting.swift   # 持久化协议（扩展点）
+│   │   ├── HistoryPersisting.swift   # 历史持久化协议（扩展点）
+│   │   └── Action.swift          #   ★ 一切皆卡片：ActionDefinition / ActionParameter /
+│   │                             #     ActionInstance / ActionCard / ActionError /
+│   │                             #     ActionModule 协议 / ModuleRegistry
 │   ├── PasteInfra/               # 基础设施层：AppKit / Carbon / ServiceManagement
 │   │   ├── ClipboardReader.swift #   NSPasteboard 读取、敏感类型过滤、类型优先级
-│   │   ├── ClipboardWatcher.swift#   轮询 changeCount
-│   │   ├── ClipItemFactory.swift #   Payload → ClipItem（含图片落盘、SHA256）
+│   │   ├── ClipboardWatcher.swift#   轮询 changeCount，记录来源应用
+│   │   ├── ClipItemFactory.swift #   Payload → ClipItem（图片落盘、SHA256 去重）
 │   │   ├── ImageStore.swift      #   图片目录管理
 │   │   ├── JSONHistoryStore.swift#   JSON 原子写入（实现 HistoryPersisting）
-│   │   ├── HistoryRepository.swift#  运行时状态：@Published items + 去抖保存
-│   │   ├── PasteService.swift   #   写回剪贴板 + CGEvent 模拟 ⌘V（实现 PasteExecuting）
-│   │   ├── AppSettings.swift    #   UserDefaults 包装（热键 / 限额 / 开机启动 / 排除应用）
-│   │   └── HotkeyManager.swift  #   Carbon 全局热键 + 键位字符转换
+│   │   ├── JSONActionStore.swift #   动作卡持久化（基于通用 JSONFileStore）
+│   │   ├── HistoryRepository.swift#  items + actionCards，去抖保存
+│   │   ├── PasteService.swift    #   写回剪贴板 + CGEvent 模拟 ⌘V（PasteExecuting）
+│   │   ├── AppSettings.swift     #   UserDefaults：热键 / 限额 / 开机启动 / 排除应用
+│   │   ├── HotkeyManager.swift   #   Carbon 全局热键 + KeyCharacter 键帽显示
+│   │   └── SystemActionsModule.swift  # ★ 内置模块：system.volume（osascript）
 │   ├── PasteUI/                  # 界面层：SwiftUI
-│   │   ├── PanelController.swift #   NSPanel 生命周期、键盘事件监听、失焦隐藏
-│   │   ├── PanelViewModel.swift  #   搜索 / 选择 / 快捷键动作
-│   │   ├── PanelView.swift       #   搜索栏 + 横向卡片流 + 空状态 + 底部提示
-│   │   ├── ClipCard.swift        #   卡片（类型色头、来源图标、预览、页脚、右键菜单）
-│   │   ├── PreviewOverlay.swift  #   预览层
-│   │   ├── SettingsView.swift    #   设置窗口（通用 / 快捷键 / 隐私 / 关于）
+│   │   ├── Theme.swift           #   调色板、来源图标、缩略图、liquidGlass 适配、Motion 动画常量
+│   │   ├── CardEntry.swift       # ★ 统一卡片模型：clip / actionTemplate / actionCard
+│   │   ├── PanelController.swift #   NSPanel 贴底弹出、键盘监听、失焦隐藏
+│   │   ├── PanelViewModel.swift  #   搜索 / 选择 / ⌘1-9 / 预览 / 动作执行
+│   │   ├── PanelView.swift       #   搜索栏 + 横向卡片流 + 底部快捷键提示（GlassEffectContainer）
+│   │   ├── ClipCard.swift        #   卡片：类型色头部、来源图标、正文、页脚 ⌘N、按压回弹
+│   │   ├── PreviewOverlay.swift  #   预览层（动作卡含参数滑块与执行）
+│   │   ├── SettingsView.swift    #   设置：通用 / 快捷键 / 隐私 / 模块 / 关于
 │   │   ├── SettingsViewModel.swift
-│   │   └── Theme/                 #   调色板、来源图标、缩略图加载
+│   │   ├── HomeView.swift        #   ★ 主界面：状态、统计、最近记录、模块、权限
+│   │   ├── MainWindowController.swift
+│   │   └── SettingsScene (PasteLiteApp)
 │   └── PasteLite/                # 应用层
 │       ├── PasteLiteApp.swift    #   @main、Settings 场景
-│       ├── AppDelegate.swift     #   状态栏、热键注册、监听启动、事件接线
-│       └── AppContainer.swift    #   依赖组装（唯一 new 的地方）
+│       ├── AppDelegate.swift     #   状态栏菜单、热键注册、监听启动、reopen
+│       └── AppContainer.swift     #   依赖组装 + 注册 ActionModule（唯一 new 的地方）
 ├── Tests/
-│   ├── PasteCoreTests/
-│   └── PasteInfraTests/
+│   ├── PasteCoreTests/           # swift-testing
+│   └── PasteInfraTests/          # AppKit 相关 suite 需 .serialized
 ├── Resources/                    # Info.plist、AppIcon.icns
 ├── scripts/
-│   ├── build-app.sh              # swift build → .app bundle → codesign
+│   ├── build-app.sh              # swift build → .app bundle → codesign（--run 直接运行）
+│   ├── test.sh                   # 为 CLT 环境注入 swift-testing 框架路径
 │   └── gen-icon.swift            # 用 AppKit 绘制图标 → iconset → icns
 └── docs/
 ```
@@ -53,13 +63,37 @@ PasteLite (App) ──▶ PasteUI ──▶ PasteInfra ──▶ PasteCore
 
 Core 不知道 AppKit；Infra 不知道 SwiftUI；UI 通过协议/回调和 Infra 交互；App 层只做组装。
 
+## 一切皆卡片（Action 模型）
+
+剪贴板内容与"可执行的操作"共用同一条卡片流：搜索、⌘N 选中、回车"粘贴=执行"。
+
+| 概念 | 说明 |
+|---|---|
+| `ActionDefinition` | 模块声明的动作模板：id、名称、符号、分类、`ActionParameter`（范围、步长、默认值） |
+| `ActionInstance` | 用户调好参数的一次实例（如 音量 = 50%），可保存、可再次"粘贴"执行 |
+| `ActionCard` | 卡片流里的动作卡（模板卡永远排最前；执行过的实例卡进入历史） |
+| `ActionModule` | 模块协议：`definitions` + `execute(instance)`；在 `AppContainer` 注册到 `ModuleRegistry` |
+| `SystemActionsModule` | 内置示例：`system.volume` → osascript `set volume` |
+
+新增一个动作 = 新建一个 `ActionModule` 实现 + 在 `AppContainer` 注册一行，UI 零改动。
+
+## Liquid Glass 适配（`Theme.swift`）
+
+- macOS 26+：`glassEffect(_:in:)` + `GlassEffectContainer`，搜索框 / 面板 / 卡片均为系统玻璃。
+- 旧系统：回退到 `NSVisualEffectView` 材质。
+- 经验：`GlassEffectContainer` 内所有玻璃在同一层渲染，`zIndex` 无效；玻璃形状距离小于容器 spacing 会融合。因此来源图标等"贴在玻璃上的小元素"使用实色圆片而非玻璃。
+
+## 动画（`Motion`）
+
+面板弹出：从底部 +0.2 alpha 滑入，`spring(response 0.42, damping 0.82)`；卡片悬浮 -6pt 抬起 + 阴影加深；按下 0.965 缩放回弹；选中环 3.5pt 发光；预览层缩放 0.96→1 淡入；动作卡数值 `numericText` 过渡、图标 `breathe` 符号效果。
+
 ## 扩展点
 
 | 未来需求 | 改动位置 |
 |---|---|
+| 新动作（亮度、窗口、快捷指令、AppleScript） | 新 `ActionModule`，`AppContainer` 注册 |
 | SQLite / 全文检索 | 新增 `SQLiteHistoryStore: HistoryPersisting`，`AppContainer` 换一行 |
 | 富文本保留 | `ClipItem` 增加原始类型数据字段；`PasteService.write` 回写全部类型 |
-| 置顶/分类板块 | `ClipItem.isPinned` 已预留；`HistoryPolicy.trim` 已保护置顶项 |
 | 纯文本粘贴 | `PasteService.write(_:plainText:)` 已预留 |
 | 多设备同步 | 在 Infra 新增 `SyncService`，监听 `HistoryRepository` 变化 |
-| 插件 / 片段库 | UI 新增 `SnippetProvider` 协议，卡片流按 section 合并渲染 |
+| 片段 / 板块 | UI 新增 `SnippetProvider` 协议，卡片流按 section 合并渲染 |
