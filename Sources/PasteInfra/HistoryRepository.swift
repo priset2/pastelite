@@ -2,19 +2,26 @@ import Foundation
 import Combine
 import PasteCore
 
-/// 运行时历史状态：维护 items、应用策略、去抖保存。
+/// 运行时历史状态：维护内容卡片与动作卡片、应用策略、去抖保存。
 @MainActor
 public final class HistoryRepository: ObservableObject {
+    /// 剪贴板内容卡片
     @Published public private(set) var items: [ClipItem] = []
+    /// 执行过的动作卡片（如「音量 65%」）
+    @Published public private(set) var actionCards: [ActionCard] = []
 
     private let store: HistoryPersisting
+    private let actionStore: ActionCardPersisting?
     private let imageStore: ImageStore
     private var policy: HistoryPolicy
     private var pendingSave: DispatchWorkItem?
+    private var pendingActionSave: DispatchWorkItem?
     private let saveDelay: TimeInterval
 
-    public init(store: HistoryPersisting, imageStore: ImageStore, limit: Int, saveDelay: TimeInterval = 0.8) {
+    public init(store: HistoryPersisting, actionStore: ActionCardPersisting? = nil,
+                imageStore: ImageStore, limit: Int, saveDelay: TimeInterval = 0.8) {
         self.store = store
+        self.actionStore = actionStore
         self.imageStore = imageStore
         self.policy = HistoryPolicy(limit: limit)
         self.saveDelay = saveDelay
@@ -27,7 +34,12 @@ public final class HistoryRepository: ObservableObject {
         } catch {
             Log.storage.error("加载历史失败: \(error.localizedDescription, privacy: .public)")
         }
+        if let actionStore {
+            actionCards = (try? actionStore.load()) ?? []
+        }
     }
+
+    // MARK: - 内容卡片
 
     public func setLimit(_ limit: Int) {
         guard limit != policy.limit else { return }
@@ -66,15 +78,43 @@ public final class HistoryRepository: ObservableObject {
         scheduleSave()
     }
 
+    // MARK: - 动作卡片
+
+    public func addAction(_ instance: ActionInstance) {
+        actionCards.removeAll { $0.instance == instance }
+        actionCards.insert(ActionCard(instance: instance), at: 0)
+        scheduleActionSave()
+    }
+
+    public func removeAction(_ card: ActionCard) {
+        actionCards.removeAll { $0.id == card.id }
+        scheduleActionSave()
+    }
+
+    public func togglePinAction(_ card: ActionCard) {
+        guard let index = actionCards.firstIndex(where: { $0.id == card.id }) else { return }
+        actionCards[index].isPinned.toggle()
+        scheduleActionSave()
+    }
+
+    // MARK: - 落盘
+
     /// 立即写盘（退出前调用）
     public func flush() {
-        pendingSave?.cancel()
-        pendingSave = nil
+        pendingSave?.cancel(); pendingSave = nil
+        pendingActionSave?.cancel(); pendingActionSave = nil
         let snapshot = items
+        let actionSnapshot = actionCards
         let store = self.store
+        let actionStore = self.actionStore
         DispatchQueue.global(qos: .utility).sync {
             do { try store.save(snapshot) } catch {
                 Log.storage.error("保存历史失败: \(error.localizedDescription, privacy: .public)")
+            }
+            if let actionStore {
+                do { try actionStore.save(actionSnapshot) } catch {
+                    Log.storage.error("保存动作卡片失败: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
     }
@@ -97,6 +137,19 @@ public final class HistoryRepository: ObservableObject {
             }
         }
         pendingSave = work
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + saveDelay, execute: work)
+    }
+
+    private func scheduleActionSave() {
+        guard let actionStore else { return }
+        pendingActionSave?.cancel()
+        let snapshot = actionCards
+        let work = DispatchWorkItem {
+            do { try actionStore.save(snapshot) } catch {
+                Log.storage.error("保存动作卡片失败: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        pendingActionSave = work
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + saveDelay, execute: work)
     }
 }
