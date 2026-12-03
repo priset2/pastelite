@@ -29,6 +29,24 @@ public struct ClipItemFactory: Sendable {
                 createdAt: now, kind: .link, text: url.absoluteString, urlString: url.absoluteString,
                 sourceBundleID: sourceBundleID, sourceName: sourceName
             )
+        case .rich(let plain, let rtf, let html):
+            let kind = ClipKindClassifier.classify(plain)
+            guard kind == .text else {
+                // 纯链接的富文本按链接处理即可
+                return ClipItem(createdAt: now, kind: kind, text: plain, urlString: plain,
+                                sourceBundleID: sourceBundleID, sourceName: sourceName)
+            }
+            return ClipItem(createdAt: now, kind: .richText, text: plain,
+                            richTextData: rtf, htmlData: html,
+                            sourceBundleID: sourceBundleID, sourceName: sourceName)
+        case .color(let hex):
+            return ClipItem(createdAt: now, kind: .color, text: hex, colorHex: hex,
+                            sourceBundleID: sourceBundleID, sourceName: sourceName)
+        case .pdf(let data, let pages):
+            let fileName = try imageStore.save(data, ext: "pdf")
+            return ClipItem(createdAt: now, kind: .pdf, pdfFileName: fileName, pdfPageCount: pages,
+                            contentDigest: Self.digest(data),
+                            sourceBundleID: sourceBundleID, sourceName: sourceName)
         case .image(let data, let width, let height):
             let fileName = try imageStore.save(data)
             return ClipItem(

@@ -6,6 +6,7 @@ public final class JSONHistoryStore: HistoryPersisting, @unchecked Sendable {
     public let fileURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let writeLock = NSLock()
 
     public init(directory: URL) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -32,6 +33,7 @@ public final class JSONHistoryStore: HistoryPersisting, @unchecked Sendable {
 
     public func save(_ items: [ClipItem]) throws {
         let data = try encoder.encode(items)
+        writeLock.lock(); defer { writeLock.unlock() }
         try data.write(to: fileURL, options: .atomic)
     }
 }

@@ -47,6 +47,7 @@ public final class AppSettings: ObservableObject {
         static let historyLimit = "historyLimit"
         static let launchAtLogin = "launchAtLogin"
         static let excludedApps = "excludedApps"
+        static let syncEnabled = "syncEnabled"
     }
 
     private let defaults: UserDefaults
@@ -73,6 +74,10 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(excludedApps, forKey: Keys.excludedApps) }
     }
 
+    /// iCloud 同步开关（iCloud 云盘不可用时自动视为关闭）
+    @Published public var syncEnabled: Bool {
+        didSet { defaults.set(syncEnabled, forKey: Keys.syncEnabled) }
+    }
     /// 热键变化时回调，由 AppDelegate 重新注册
     public var onHotkeyChanged: ((Hotkey) -> Void)?
 
@@ -87,6 +92,11 @@ public final class AppSettings: ObservableObject {
         self.historyLimit = storedLimit > 0 ? storedLimit : 500
         self.launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
         self.excludedApps = defaults.dictionary(forKey: Keys.excludedApps) as? [String: String] ?? [:]
+        if defaults.object(forKey: Keys.syncEnabled) == nil {
+            self.syncEnabled = ICloudSyncService.iCloudRoot() != nil   // 首次：有 iCloud 云盘即默认开启
+        } else {
+            self.syncEnabled = defaults.bool(forKey: Keys.syncEnabled)
+        }
     }
 
     public func isExcluded(bundleID: String?) -> Bool {

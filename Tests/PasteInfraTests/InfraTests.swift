@@ -194,3 +194,129 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
         #expect(try JSONDecoder().decode(Hotkey.self, from: data) == .default)
     }
 }
+
+@Suite("富内容读写", .serialized) struct RichClipboardTests {
+    private func rtfData(_ text: String) -> Data {
+        NSAttributedString(string: text).rtf(from: NSRange(location: 0, length: text.utf16.count), documentAttributes: [:])!
+    }
+
+    @Test("带 RTF 的文本识别为富文本并保留数据") func readsRich() throws {
+        let pb = NSPasteboard(name: NSPasteboard.Name("PasteLiteTests-rich-\(UUID().uuidString)"))
+        pb.declareTypes([.string, .rtf], owner: nil)
+        pb.setString("bold text", forType: .string)
+        pb.setData(rtfData("bold text"), forType: .rtf)
+        guard case .rich(let plain, let rtf, _) = ClipboardReader.read(from: pb) else { Issue.record("期望富文本"); return }
+        #expect(plain == "bold text" && rtf != nil)
+        let factory = ClipItemFactory(imageStore: ImageStore(directory: makeTempDir()))
+        let item = try factory.makeItem(from: .rich(plain: plain, rtf: rtf, html: nil), sourceBundleID: nil, sourceName: nil)
+        #expect(item.kind == .richText && item.richTextData == rtf)
+    }
+
+    @Test("颜色读取为十六进制") func readsColor() {
+        let pb = NSPasteboard(name: NSPasteboard.Name("PasteLiteTests-color-\(UUID().uuidString)"))
+        pb.clearContents()
+        pb.writeObjects([NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1)])
+        guard case .color(let hex) = ClipboardReader.read(from: pb) else { Issue.record("期望颜色"); return }
+        #expect(hex == "#FF8000")
+    }
+
+    @Test("纯文本优先级低于富文本：无 RTF/HTML 仍是文本") func plainStaysText() {
+        let pb = NSPasteboard(name: NSPasteboard.Name("PasteLiteTests-plain-\(UUID().uuidString)"))
+        pb.setString("just text", forType: .string)
+        guard case .text = ClipboardReader.read(from: pb) else { Issue.record("期望文本"); return }
+    }
+
+    @Test("写回：富文本保留 RTF，纯文本模式丢弃") func writeBack() {
+        let imageStore = ImageStore(directory: makeTempDir())
+        let item = ClipItem(kind: .richText, text: "hello", richTextData: rtfData("hello"), htmlData: nil)
+        let pb = NSPasteboard(name: NSPasteboard.Name("PasteLiteTests-write-\(UUID().uuidString)"))
+        PasteService.write(to: pb, item: item, imageStore: imageStore, plainText: false)
+        #expect(pb.data(forType: .rtf) == item.richTextData)
+        #expect(pb.string(forType: .string) == "hello")
+        pb.clearContents()
+        PasteService.write(to: pb, item: item, imageStore: imageStore, plainText: true)
+        #expect(pb.data(forType: .rtf) == nil && pb.string(forType: .string) == "hello")
+    }
+
+    @Test("写回颜色可被再次读取") func writeBackColor() {
+        let imageStore = ImageStore(directory: makeTempDir())
+        let item = ClipItem(kind: .color, text: "#3366CC", colorHex: "#3366CC")
+        let pb = NSPasteboard(name: NSPasteboard.Name("PasteLiteTests-wc-\(UUID().uuidString)"))
+        PasteService.write(to: pb, item: item, imageStore: imageStore, plainText: false)
+        guard case .color(let hex) = ClipboardReader.read(from: pb) else { Issue.record("期望颜色"); return }
+        #expect(hex == "#3366CC")
+    }
+}
+
+@MainActor
+@Suite("同步墓碑") struct SyncRepositoryTests {
+    @Test("删除后远端同内容不再合并回来；重新复制则恢复") func tombstoneFlow() throws {
+        let dir = makeTempDir()
+        let tombstones = TombstoneStore(directory: dir)
+        let repo = HistoryRepository(store: JSONHistoryStore(directory: dir), tombstoneStore: tombstones,
+                                     imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 10)
+        repo.add(ClipItem(kind: .text, text: "secret"))
+        repo.remove(repo.items[0])
+        #expect(repo.tombstones.contains("text:secret"))
+        let added = repo.mergeSynced([ClipItem(kind: .text, text: "secret"), ClipItem(kind: .text, text: "fresh")])
+        #expect(added == 1 && repo.items.map(\.text) == ["fresh"])
+        repo.add(ClipItem(kind: .text, text: "secret"))
+        #expect(!repo.tombstones.contains("text:secret"))
+    }
+
+    @Test("墓碑持久化并在重新加载时生效") func tombstonePersistence() throws {
+        let dir = makeTempDir()
+        let tombstones = TombstoneStore(directory: dir)
+        let store = JSONHistoryStore(directory: dir)
+        let repo = HistoryRepository(store: store, tombstoneStore: tombstones,
+                                     imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 10)
+        repo.add(ClipItem(kind: .text, text: "x"))
+        repo.remove(repo.items[0])
+        repo.flush()
+        try tombstones.save(repo.tombstones)
+        // 模拟另一台设备把同内容同步进本地文件
+        try store.save([ClipItem(kind: .text, text: "x")])
+        let reloaded = HistoryRepository(store: store, tombstoneStore: tombstones,
+                                         imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 10)
+        reloaded.load()
+        #expect(reloaded.items.isEmpty)
+    }
+
+    @Test("合并接受远端墓碑") func remoteTombstones() {
+        let dir = makeTempDir()
+        let repo = HistoryRepository(store: JSONHistoryStore(directory: dir), imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 10)
+        repo.mergeSynced([], remoteTombstones: ["text:z"])
+        #expect(repo.tombstones.contains("text:z"))
+    }
+}
+
+@MainActor
+@Suite("iCloud 收件箱") struct InboxImportTests {
+    @Test("txt / rtf / png 导入为卡片并移入 done") func importsFiles() throws {
+        let dir = makeTempDir()
+        let inbox = dir.appendingPathComponent("inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        try "来自 iPhone 的文本".write(to: inbox.appendingPathComponent("note.txt"), atomically: true, encoding: .utf8)
+        try makePNG().write(to: inbox.appendingPathComponent("shot.png"))
+        let rtf = NSAttributedString(string: "rich").rtf(from: NSRange(location: 0, length: 4), documentAttributes: [:])!
+        try rtf.write(to: inbox.appendingPathComponent("r.rtf"))
+        try Data("unknown".utf8).write(to: inbox.appendingPathComponent("skip.xyz"))
+
+        let suite = UserDefaults(suiteName: "PasteLiteTests-\(UUID().uuidString)")!
+        let settings = AppSettings(defaults: suite)
+        let repo = HistoryRepository(store: JSONHistoryStore(directory: dir),
+                                     imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 50)
+        let service = ICloudSyncService(settings: settings, repository: repo, imageStore: ImageStore(directory: dir.appendingPathComponent("Images")),
+                                        factory: ClipItemFactory(imageStore: ImageStore(directory: dir.appendingPathComponent("Images"))),
+                                        defaults: suite, root: dir)
+        let imported = service.importInbox()
+        #expect(imported == 3)
+        #expect(repo.items.map(\.kind).sorted { $0.rawValue < $1.rawValue } == [.image, .richText, .text])
+        #expect(repo.items.first { $0.kind == .richText }?.text == "rich")
+        let done = try FileManager.default.contentsOfDirectory(at: inbox.appendingPathComponent("done"), includingPropertiesForKeys: nil)
+        #expect(Set(done.map({ $0.lastPathComponent })) == ["note.txt", "shot.png", "r.rtf"])
+        #expect(FileManager.default.fileExists(atPath: inbox.appendingPathComponent("skip.xyz").path))
+        // 第二次不会重复导入
+        #expect(service.importInbox() == 0)
+    }
+}

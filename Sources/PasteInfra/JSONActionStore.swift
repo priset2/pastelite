@@ -12,6 +12,8 @@ public final class JSONFileStore<Item: Codable>: @unchecked Sendable {
     public let fileURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    /// 去抖保存与 flush 可能并发写同一文件，这里串行化
+    private let writeLock = NSLock()
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -36,7 +38,9 @@ public final class JSONFileStore<Item: Codable>: @unchecked Sendable {
     }
 
     public func save(_ items: [Item]) throws {
-        try encoder.encode(items).write(to: fileURL, options: .atomic)
+        let data = try encoder.encode(items)
+        writeLock.lock(); defer { writeLock.unlock() }
+        try data.write(to: fileURL, options: .atomic)
     }
 }
 

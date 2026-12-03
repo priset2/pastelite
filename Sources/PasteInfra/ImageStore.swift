@@ -1,7 +1,7 @@
 import Foundation
 import PasteCore
 
-/// 管理历史图片文件的目录
+/// 管理历史附件文件的目录（图片 PNG、PDF 等）
 public struct ImageStore: Sendable {
     public let directory: URL
 
@@ -14,11 +14,16 @@ public struct ImageStore: Sendable {
         directory.appendingPathComponent(fileName)
     }
 
-    /// 保存 PNG，返回文件名
-    public func save(_ data: Data) throws -> String {
-        let fileName = UUID().uuidString + ".png"
+    /// 保存数据，返回文件名
+    public func save(_ data: Data, ext: String = "png") throws -> String {
+        let fileName = UUID().uuidString + "." + ext
         try data.write(to: url(for: fileName), options: .atomic)
         return fileName
+    }
+
+    /// 以指定文件名保存（如按内容摘要命名的同步图片）
+    public func save(_ data: Data, fileName: String) throws {
+        try data.write(to: url(for: fileName), options: .atomic)
     }
 
     public func delete(fileName: String) {
@@ -27,15 +32,13 @@ public struct ImageStore: Sendable {
 
     public func deleteAll() {
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
-        for file in files where file.pathExtension.lowercased() == "png" {
-            try? FileManager.default.removeItem(at: file)
-        }
+        for file in files { try? FileManager.default.removeItem(at: file) }
     }
 
-    /// 清理没有被任何条目引用的图片文件
+    /// 清理没有被任何条目引用的附件
     public func purgeOrphans(referenced: Set<String>) {
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
-        for file in files where file.pathExtension.lowercased() == "png" && !referenced.contains(file.lastPathComponent) {
+        for file in files where !referenced.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }
     }

@@ -35,7 +35,7 @@ public final class PasteService: PasteExecuting {
         self.imageStore = imageStore
     }
 
-    public static func write(to pasteboard: NSPasteboard, item: ClipItem, imageStore: ImageStore, plainText: Bool) {
+    nonisolated public static func write(to pasteboard: NSPasteboard, item: ClipItem, imageStore: ImageStore, plainText: Bool) {
         pasteboard.clearContents()
         switch item.kind {
         case .text:
@@ -44,6 +44,32 @@ public final class PasteService: PasteExecuting {
             let url = item.urlString ?? item.text ?? ""
             pasteboard.setString(url, forType: .string)
             if !plainText { pasteboard.setString(url, forType: .URL) }
+        case .richText:
+            var types: [NSPasteboard.PasteboardType] = [.string]
+            if item.richTextData != nil, !plainText { types.append(.rtf) }
+            if item.htmlData != nil, !plainText { types.append(.html) }
+            pasteboard.declareTypes(types, owner: nil)
+            pasteboard.setString(item.text ?? "", forType: .string)
+            if let rtf = item.richTextData, !plainText { pasteboard.setData(rtf, forType: .rtf) }
+            if let html = item.htmlData, !plainText { pasteboard.setData(html, forType: .html) }
+        case .color:
+            let hex = item.colorHex ?? "#000000"
+            if let rgb = ColorHex.parse(hex) {
+                let color = NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+                pasteboard.declareTypes([NSPasteboard.PasteboardType("com.apple.color"), .string], owner: nil)
+                pasteboard.writeObjects([color])
+                pasteboard.setString(hex, forType: .string)
+            } else {
+                pasteboard.setString(hex, forType: .string)
+            }
+        case .pdf:
+            if let name = item.pdfFileName {
+                let url = imageStore.url(for: name)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    pasteboard.writeObjects([url as NSURL])
+                    if let data = try? Data(contentsOf: url) { pasteboard.setData(data, forType: .pdf) }
+                }
+            }
         case .image:
             guard let name = item.imageFileName,
                   let data = try? Data(contentsOf: imageStore.url(for: name)),

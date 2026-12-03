@@ -1,4 +1,6 @@
 import AppKit
+import PDFKit
+import UniformTypeIdentifiers
 import PasteCore
 
 /// 从 NSPasteboard 读取内容为 ClipPayload；负责敏感类型过滤与类型优先级。
@@ -16,11 +18,16 @@ public enum ClipboardReader {
         }
     }
 
-    /// 读取优先级：文件 → 链接 → 图片 → 文本。返回 nil 表示无可用内容或应忽略。
+    /// 一张图片允许的最大字节数（同步时另有更小的上限）
+    public static let maxImageBytes = 8_000_000
+    public static let maxPDFBytes = 20_000_000
+    public static let maxRichTextBytes = 1_000_000
+
+    /// 读取优先级：文件 → 颜色 → PDF → 链接 → 富文本 → 图片 → 文本。返回 nil 表示无可用内容或应忽略。
     public static func read(
         from pasteboard: NSPasteboard = .general,
         maxTextBytes: Int = 1_000_000,
-        maxImageBytes: Int = 8_000_000
+        maxImageBytes: Int = ClipboardReader.maxImageBytes
     ) -> ClipPayload? {
         if isIgnored(pasteboard) { return nil }
 
@@ -30,10 +37,24 @@ public enum ClipboardReader {
             return .files(urls)
         }
 
+        if let color = (pasteboard.readObjects(forClasses: [NSColor.self], options: nil) as? [NSColor])?.first {
+            let rgb = color.usingColorSpace(.sRGB) ?? color
+            return .color(hex: ColorHex.format(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent))
+        }
+
+        if let pdf = pasteboard.data(forType: .pdf), !pdf.isEmpty, pdf.count <= maxPDFBytes {
+            let pages = PDFDocument(data: pdf)?.pageCount
+            return .pdf(data: pdf, pageCount: pages)
+        }
+
         if let urlString = pasteboard.string(forType: .URL),
            let url = URL(string: urlString), let scheme = url.scheme?.lowercased(),
            ["http", "https", "ftp"].contains(scheme), url.host?.isEmpty == false {
             return .link(url)
+        }
+
+        if let rich = readRichText(from: pasteboard, maxBytes: maxRichTextBytes) {
+            return rich
         }
 
         if let png = imageData(from: pasteboard, maxBytes: maxImageBytes) {
@@ -50,19 +71,30 @@ public enum ClipboardReader {
         return nil
     }
 
-    /// 优先取 PNG；否则把 TIFF/其它位图重编码为 PNG。超过上限则降采样。
+    /// 富文本：同时带 RTF / HTML 与纯文本时，保留格式数据；两者都缺则返回 nil（按纯文本处理）
+    private static func readRichText(from pasteboard: NSPasteboard, maxBytes: Int) -> ClipPayload? {
+        guard let plain = pasteboard.string(forType: .string),
+              !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              plain.utf8.count <= maxBytes else { return nil }
+        let rtf = pasteboard.data(forType: .rtf).flatMap { $0.count <= maxBytes ? $0 : nil }
+        let html = pasteboard.data(forType: .html).flatMap { $0.count <= maxBytes ? $0 : nil }
+        guard rtf != nil || html != nil else { return nil }
+        return .rich(plain: plain, rtf: rtf, html: html)
+    }
+
+    /// 优先取 PNG；否则读取 NSImage（支持 TIFF / JPEG / GIF / BMP / HEIC 等）重编码为 PNG。超过上限则降采样。
     private static func imageData(from pasteboard: NSPasteboard, maxBytes: Int) -> Data? {
         if let png = pasteboard.data(forType: .png), !png.isEmpty {
-            if png.count <= maxBytes { return png }
-            return downsample(png)
+            return png.count <= maxBytes ? png : downsample(png)
         }
-        for type in [NSPasteboard.PasteboardType.tiff, NSPasteboard.PasteboardType("public.tiff")] where pasteboard.types?.contains(type) == true {
-            if let raw = pasteboard.data(forType: type), let rep = NSBitmapImageRep(data: raw),
-               let png = rep.representation(using: .png, properties: [:]) {
-                return png.count <= maxBytes ? png : downsample(png)
-            }
-        }
-        return nil
+        let imageTypes: [NSPasteboard.PasteboardType] = [.tiff, .init("public.tiff"), .init("public.jpeg"),
+                                                         .init("com.compuserve.gif"), .init("public.heic"), .init("public.bmp")]
+        guard pasteboard.types?.contains(where: { imageTypes.contains($0) || $0.rawValue.hasPrefix("public.image") || UTType($0.rawValue)?.conforms(to: .image) == true }) == true,
+              let image = pasteboard.readObjects(forClasses: [NSImage.self], options: [.urlReadingFileURLsOnly: false]) as? [NSImage],
+              let first = image.first else { return nil }
+        guard let tiff = first.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return png.count <= maxBytes ? png : downsample(png)
     }
 
     private static func downsample(_ png: Data) -> Data? {

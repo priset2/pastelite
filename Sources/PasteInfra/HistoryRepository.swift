@@ -9,19 +9,26 @@ public final class HistoryRepository: ObservableObject {
     @Published public private(set) var items: [ClipItem] = []
     /// 执行过的动作卡片（如「音量 65%」）
     @Published public private(set) var actionCards: [ActionCard] = []
+    /// 已删除内容指纹：同步时用于阻止其它设备把删掉的条目合并回来
+    @Published public private(set) var tombstones: Set<String> = []
+    /// 内容发生变化（增删合并）时回调，供同步服务去抖触发
+    public var onChange: (() -> Void)?
 
     private let store: HistoryPersisting
     private let actionStore: ActionCardPersisting?
     private let imageStore: ImageStore
+    private let tombstoneStore: TombstoneStore?
     private var policy: HistoryPolicy
     private var pendingSave: DispatchWorkItem?
     private var pendingActionSave: DispatchWorkItem?
     private let saveDelay: TimeInterval
 
     public init(store: HistoryPersisting, actionStore: ActionCardPersisting? = nil,
+                tombstoneStore: TombstoneStore? = nil,
                 imageStore: ImageStore, limit: Int, saveDelay: TimeInterval = 0.8) {
         self.store = store
         self.actionStore = actionStore
+        self.tombstoneStore = tombstoneStore
         self.imageStore = imageStore
         self.policy = HistoryPolicy(limit: limit)
         self.saveDelay = saveDelay
@@ -36,6 +43,10 @@ public final class HistoryRepository: ObservableObject {
         }
         if let actionStore {
             actionCards = (try? actionStore.load()) ?? []
+        }
+        if let tombstoneStore {
+            tombstones = (try? tombstoneStore.load()) ?? []
+            items.removeAll { tombstones.contains($0.fingerprint) }
         }
     }
 
@@ -53,17 +64,41 @@ public final class HistoryRepository: ObservableObject {
     }
 
     public func add(_ item: ClipItem) {
+        tombstones.remove(item.fingerprint)   // 重新复制已删除内容 → 视为恢复
         let before = items
         items = policy.insert(item, into: items)
         let removed = before.filter { old in !items.contains(where: { $0.id == old.id }) && old.id != item.id }
         cleanupImages(for: removed)
         scheduleSave()
+        onChange?()
     }
 
     public func remove(_ item: ClipItem) {
         items.removeAll { $0.id == item.id }
         if let name = item.imageFileName { imageStore.delete(fileName: name) }
+        if let name = item.pdfFileName { imageStore.delete(fileName: name) }
+        tombstones.insert(item.fingerprint)
+        saveTombstones()
         scheduleSave()
+        onChange?()
+    }
+
+    /// 合并其它设备同步来的条目，返回新合入的条数
+    @discardableResult
+    public func mergeSynced(_ remote: [ClipItem], remoteTombstones: Set<String> = []) -> Int {
+        let mergedTombstones = tombstones.union(remoteTombstones)
+        if mergedTombstones != tombstones {
+            tombstones = mergedTombstones
+            saveTombstones()
+        }
+        let result = SyncMerge.merge(local: items, remote: remote, tombstones: tombstones, limit: policy.limit)
+        guard result.items != items else { return 0 }
+        let removed = items.filter { old in !result.items.contains(where: { $0.id == old.id }) }
+        cleanupImages(for: removed)
+        items = result.items
+        scheduleSave()
+        if result.added > 0 { onChange?() }
+        return result.added
     }
 
     public func togglePin(_ item: ClipItem) {
@@ -73,9 +108,12 @@ public final class HistoryRepository: ObservableObject {
     }
 
     public func removeAll() {
+        for item in items { tombstones.insert(item.fingerprint) }
         items.removeAll()
         imageStore.deleteAll()
+        saveTombstones()
         scheduleSave()
+        onChange?()
     }
 
     // MARK: - 动作卡片
@@ -121,8 +159,22 @@ public final class HistoryRepository: ObservableObject {
 
     private func cleanupImages(for removed: [ClipItem]) {
         for item in removed {
-            if let name = item.imageFileName {
+            // 仍被其它条目（如同步副本）引用的附件不删
+            if let name = item.imageFileName, !items.contains(where: { $0.id != item.id && $0.imageFileName == name }) {
                 imageStore.delete(fileName: name)
+            }
+            if let name = item.pdfFileName, !items.contains(where: { $0.id != item.id && $0.pdfFileName == name }) {
+                imageStore.delete(fileName: name)
+            }
+        }
+    }
+
+    private func saveTombstones() {
+        guard let tombstoneStore else { return }
+        let snapshot = tombstones
+        DispatchQueue.global(qos: .utility).async {
+            do { try tombstoneStore.save(snapshot) } catch {
+                Log.storage.error("保存删除记录失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
