@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.capture(payload, bundleID: bundleID, name: name)
         }
         container.watcher.start()
+        container.syncService.start()
 
         container.onOpenSettings = { [weak self] in self?.openSettings() }
         setupStatusItem()

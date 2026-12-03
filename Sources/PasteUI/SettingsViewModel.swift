@@ -16,13 +16,16 @@ public final class SettingsViewModel: ObservableObject {
     public let settings: AppSettings
     public let repository: HistoryRepository
     public let registry: ModuleRegistry
+    public let sync: ICloudSyncService?
 
     private var monitor: Any?
 
-    public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry) {
+    public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry,
+                sync: ICloudSyncService? = nil) {
         self.settings = settings
         self.repository = repository
         self.registry = registry
+        self.sync = sync
     }
 
     public var appVersion: String {

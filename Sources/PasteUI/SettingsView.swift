@@ -18,12 +18,16 @@ public struct SettingsView: View {
                 .tabItem { Label("快捷键", systemImage: "keyboard") }
             PrivacyTab(viewModel: viewModel)
                 .tabItem { Label("隐私", systemImage: "hand.raised") }
+            if let sync = viewModel.sync {
+                SyncTab(viewModel: viewModel, sync: sync)
+                    .tabItem { Label("同步", systemImage: "icloud") }
+            }
             ModulesTab(viewModel: viewModel)
                 .tabItem { Label("模块", systemImage: "puzzlepiece.extension") }
             AboutTab(viewModel: viewModel)
                 .tabItem { Label("关于", systemImage: "info.circle") }
         }
-        .frame(width: 520, height: 380)
+        .frame(width: 520, height: 440)
     }
 }
 
@@ -201,6 +205,104 @@ private struct PrivacyTab: View {
             .map { NSWorkspace.shared.icon(forFile: $0.path) }
             ?? NSWorkspace.shared.icon(for: .item)
         return Image(nsImage: image).resizable().frame(width: 28, height: 28)
+    }
+}
+
+// MARK: - 同步
+
+private struct SyncTab: View {
+    @ObservedObject var viewModel: SettingsViewModel
+    @ObservedObject var sync: ICloudSyncService
+    @ObservedObject private var settings: AppSettings
+
+    init(viewModel: SettingsViewModel, sync: ICloudSyncService) {
+        self.viewModel = viewModel
+        self.sync = sync
+        self.settings = viewModel.settings
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("通过 iCloud 云盘同步历史记录", isOn: $settings.syncEnabled)
+                    .disabled(!sync.isAvailable)
+                if !sync.isAvailable {
+                    Label("未检测到 iCloud 云盘。请在「系统设置 → Apple 账户 → iCloud」中登录并开启「iCloud 云盘」。",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            } header: {
+                Text("iCloud 同步")
+            } footer: {
+                Text("多台 Mac 登录同一 Apple 账户后，文本、链接、富文本、颜色与 ≤ 2 MB 的图片会在后台自动合并。文件卡片记录的是本机路径，不参与同步。")
+            }
+
+            Section {
+                HStack {
+                    Text("状态")
+                    Spacer()
+                    switch sync.status {
+                    case .syncing: ProgressView().controlSize(.small)
+                    case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    case .idle: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    default: EmptyView()
+                    }
+                    Text(sync.status.label).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("上次同步")
+                    Spacer()
+                    Text(sync.lastSync.map { RelativeTime.string(from: $0, now: Date()) } ?? "尚未同步")
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("其它设备")
+                    Spacer()
+                    Text("\(max(sync.deviceCount - 1, 0)) 台").foregroundStyle(.secondary)
+                }
+                HStack {
+                    Spacer()
+                    Button("立即同步") { sync.syncNow() }
+                        .disabled(!sync.isEnabled)
+                }
+            } header: {
+                Text("同步状态")
+            }
+
+            Section {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "iphone").font(.system(size: 20)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("从 iPhone / iPad 发送到 Mac")
+                        Text("在「快捷指令」中：接收共享表单的文本 →「存储文件」到 iCloud 云盘 PasteLite/inbox。Mac 会在一分钟内自动导入为文本卡片。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(sync.inboxDirectory.path)
+                            .font(.caption2.monospaced()).foregroundStyle(.tertiary).textSelection(.enabled)
+                    }
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 20)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("通用剪贴板")
+                        Text("iPhone 上复制的内容，在 Mac 任意应用里粘贴一次后，即会自动进入 PasteLite 历史。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "folder").font(.system(size: 20)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("iCloud 中的数据")
+                        Text(sync.root.path)
+                            .font(.caption2.monospaced()).foregroundStyle(.tertiary).textSelection(.enabled)
+                        Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([sync.root]) }
+                            .controlSize(.small)
+                    }
+                }
+            } header: {
+                Text("跨设备")
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

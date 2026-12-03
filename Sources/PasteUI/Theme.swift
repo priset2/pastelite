@@ -9,6 +9,9 @@ enum Palette {
         switch kind {
         case .text: return Color(red: 0.95, green: 0.40, blue: 0.36)
         case .link: return Color(red: 0.50, green: 0.40, blue: 0.98)
+        case .richText: return Color(red: 0.85, green: 0.30, blue: 0.70)
+        case .color: return Color(red: 0.92, green: 0.69, blue: 0.12)
+        case .pdf: return Color(red: 0.86, green: 0.26, blue: 0.26)
         case .image: return Color(red: 0.30, green: 0.53, blue: 0.96)
         case .file: return Color(red: 0.98, green: 0.62, blue: 0.20)
         }
@@ -21,6 +24,9 @@ enum Palette {
         switch kind {
         case .text: return "text.alignleft"
         case .link: return "link"
+        case .richText: return "textformat"
+        case .color: return "paintpalette"
+        case .pdf: return "doc.richtext"
         case .image: return "photo"
         case .file: return "doc"
         }

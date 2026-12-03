@@ -18,6 +18,8 @@ final class AppContainer {
     let hotkeyManager: HotkeyManager
     let factory: ClipItemFactory
     let registry: ModuleRegistry
+    let tombstoneStore: TombstoneStore
+    let syncService: ICloudSyncService
     private var cancellables = Set<AnyCancellable>()
 
     init() {
@@ -26,7 +28,8 @@ final class AppContainer {
         imageStore = ImageStore(directory: AppPaths.images)
         historyStore = JSONHistoryStore(directory: support)
         actionStore = JSONActionStore(directory: support)
-        repository = HistoryRepository(store: historyStore, actionStore: actionStore,
+        tombstoneStore = TombstoneStore(directory: support)
+        repository = HistoryRepository(store: historyStore, actionStore: actionStore, tombstoneStore: tombstoneStore,
                                        imageStore: imageStore, limit: settings.historyLimit)
         pasteService = PasteService(imageStore: imageStore)
         watcher = ClipboardWatcher()
@@ -36,6 +39,7 @@ final class AppContainer {
 
         // 功能模块注册处：新模块在这里加一行
         registry.register(SystemActionsModule())
+        syncService = ICloudSyncService(settings: settings, repository: repository, imageStore: imageStore, factory: factory)
 
         pasteService.onWrite = { [watcher] in watcher.sync() }
 
@@ -57,12 +61,12 @@ final class AppContainer {
 
     // MARK: - 设置
 
-    lazy var settingsViewModel = SettingsViewModel(settings: settings, repository: repository, registry: registry)
+    lazy var settingsViewModel = SettingsViewModel(settings: settings, repository: repository, registry: registry, sync: syncService)
 
     // MARK: - 主界面
 
     private(set) lazy var homeViewModel: HomeViewModel = {
-        let vm = HomeViewModel(settings: settings, repository: repository, registry: registry)
+        let vm = HomeViewModel(settings: settings, repository: repository, registry: registry, sync: syncService)
         vm.openPanel = { [weak self] in self?.panelController.toggle() }
         vm.openSettings = { [weak self] in self?.onOpenSettings?() }
         return vm

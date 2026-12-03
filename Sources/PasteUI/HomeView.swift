@@ -12,14 +12,17 @@ public final class HomeViewModel: ObservableObject {
     public let settings: AppSettings
     public let repository: HistoryRepository
     public let registry: ModuleRegistry
+    public let sync: ICloudSyncService?
 
     public var openPanel: (() -> Void)?
     public var openSettings: (() -> Void)?
 
-    public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry) {
+    public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry,
+                sync: ICloudSyncService? = nil) {
         self.settings = settings
         self.repository = repository
         self.registry = registry
+        self.sync = sync
     }
 
     public var appVersion: String {
@@ -77,7 +80,7 @@ public struct HomeView: View {
             Divider()
             footer
         }
-        .frame(width: 680, height: 600)
+        .frame(width: 680, height: 680)
         .background(Color(nsColor: .windowBackgroundColor))
         .confirmationDialog("确定清空全部历史记录？", isPresented: $showClearConfirmation, titleVisibility: .visible) {
             Button("清空", role: .destructive) { viewModel.clearHistory() }
@@ -99,6 +102,7 @@ public struct HomeView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
+                if let sync = viewModel.sync { SyncChip(sync: sync) }
                 statusChip(ok: viewModel.accessibilityGranted,
                            okText: "辅助功能已授权", badText: "辅助功能未授权")
                 statusChip(ok: settings.launchAtLogin,
@@ -243,7 +247,84 @@ public struct HomeView: View {
     }
 }
 
+// MARK: - 同步
+
+private struct SyncChip: View {
+    @ObservedObject var sync: ICloudSyncService
+
+    var body: some View {
+        let ok = sync.isEnabled && sync.status != .failed("")
+        HStack(spacing: 5) {
+            Image(systemName: ok ? "icloud.fill" : "icloud.slash")
+                .foregroundStyle(ok ? Color.accentColor : .secondary)
+            Text(ok ? "iCloud 同步 · \(sync.status.label)" : (sync.isAvailable ? "iCloud 同步已关闭" : "iCloud 云盘不可用"))
+                .font(.system(size: 12, weight: .medium))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+    }
+}
+
+private struct SyncSection: View {
+    @ObservedObject var sync: ICloudSyncService
+    @ObservedObject private var settings: AppSettings
+    let openSettings: () -> Void
+
+    init(sync: ICloudSyncService, openSettings: @escaping () -> Void) {
+        self.sync = sync
+        self.openSettings = openSettings
+        self.settings = sync.settings
+    }
+
+    private var titleText: String {
+        guard sync.isEnabled else { return sync.isAvailable ? "iCloud 同步已关闭" : "iCloud 云盘不可用" }
+        let prefix = sync.status == .syncing ? "同步中" : "同步已开启"
+        return prefix + "：" + sync.status.label
+    }
+
+    var body: some View {
+        SectionCard(title: "iCloud 同步与跨设备", symbol: "icloud") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: sync.isEnabled ? "icloud.fill" : "icloud.slash")
+                        .font(.system(size: 20))
+                        .foregroundStyle(sync.isEnabled ? Color.accentColor : .secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(titleText)
+                            .font(.system(size: 14, weight: .medium))
+                        Text("上次同步 \(sync.lastSync.map { RelativeTime.string(from: $0, now: Date()) } ?? "尚未同步") · 其它设备 \(max(sync.deviceCount - 1, 0)) 台 · 收件箱已导入 \(sync.inboxImported) 条")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("立即同步") { sync.syncNow() }.disabled(!sync.isEnabled)
+                    Button("设置") { openSettings() }
+                }
+                HStack(spacing: 18) {
+                    StatView(number: sync.repository.items.filter { $0.kind.isSyncable }.count, label: "可同步卡片")
+                    StatView(number: sync.repository.items.filter { !$0.kind.isSyncable }.count, label: "仅本机（文件）")
+                    Spacer()
+                }
+                Text("iPhone → Mac：在「快捷指令」里把文本「存储文件」到 iCloud 云盘 PasteLite/inbox，一分钟后自动出现在历史中。通用剪贴板内容在 Mac 粘贴一次后自动记录。")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 // MARK: - 组件
+
+private struct StatView: View {
+    let number: Int
+    let label: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(number)").font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
+                .contentTransition(.numericText())
+            Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+    }
+}
 
 private struct SectionCard<Content: View>: View {
     let title: String

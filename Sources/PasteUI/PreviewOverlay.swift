@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import PasteCore
+import PasteInfra
 
 /// 预览层：内容卡片显示全文 / 大图；动作卡片提供滑块调整后执行
 struct PreviewOverlay: View {
@@ -143,6 +144,29 @@ private struct ClipPreviewContent: View {
                 image = await Task.detached { ThumbnailProvider.shared.thumbnail(fileName: name, maxPixel: 1600) }.value
             }
 
+        case .color:
+            VStack(spacing: 16) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(hex: item.colorHex ?? "#000000"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                Text(item.colorHex ?? "")
+                    .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+            .padding(.vertical, 4)
+
+        case .pdf:
+            Group {
+                if let url = item.pdfFileName.map({ ImageStore(directory: AppPaths.images).url(for: $0) }),
+                   FileManager.default.fileExists(atPath: url.path) {
+                    PDFViewWrapper(url: url)
+                } else {
+                    Text("PDF 文件不存在（可能已从其它设备同步且附件未下载）")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
         case .file:
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -173,6 +197,31 @@ private struct ClipPreviewContent: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.vertical, 4)
             }
+        }
+    }
+}
+
+/// PDFKit 视图
+import PDFKit
+private struct PDFViewWrapper: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.document = PDFDocument(url: url)
+        return view
+    }
+    func updateNSView(_ nsView: PDFView, context: Context) {}
+}
+
+extension Color {
+    /// "#RRGGBB" → Color
+    init(hex: String) {
+        if let rgb = ColorHex.parse(hex) {
+            self.init(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        } else {
+            self.init(.gray)
         }
     }
 }

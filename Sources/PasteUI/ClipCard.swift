@@ -144,6 +144,33 @@ struct ClipCard: View {
             }
             .frame(maxHeight: .infinity)
 
+        case .clip(let item) where item.kind == .color:
+            VStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(hex: item.colorHex ?? "#000000"))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 92)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+                Text(item.colorHex ?? "")
+                    .font(.system(size: 18, weight: .semibold, design: .monospaced))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(12)
+
+        case .clip(let item) where item.kind == .pdf:
+            VStack(spacing: 8) {
+                Image(systemName: "doc.richtext.fill")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(accent)
+                    .symbolRenderingMode(.hierarchical)
+                Text(item.footer)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(12)
+
         case .clip(let item) where item.kind == .file:
             VStack(spacing: 8) {
                 Image(nsImage: icon(for: item))
