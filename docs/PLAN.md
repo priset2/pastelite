@@ -76,3 +76,49 @@
 2. `feat(infra)` 读取器/写回/工厂支持新类型；`ICloudSyncService`、`TombstoneStore`、`InboxImporter`
 3. `feat(ui)` 卡片/预览/主题支持新类型；设置新增「同步」页；主界面同步状态
 4. `docs` 更新架构与路线图
+
+## 6. 第三阶段：系统调控卡片（借鉴 OnlySwitch）
+
+目标：把 OnlySwitch 能调整的系统状态，全部变成可搜索、可保存、可「粘贴=执行」的动作卡片。
+
+### 6.1 参数模型升级
+
+原模型只有单个数值滑块。升级为 `ActionParameter.kind`：
+
+| 类型 | 交互 | 例子 |
+|---|---|---|
+| `number` | 滑块 | 音量 0–100、亮度 0–100 |
+| `toggle` | 开关（卡片显示当前开/关） | 深色模式、蓝牙、静音、麦克风静音、桌面图标、程序坞自动隐藏、夜览 |
+| `choice` | 选项 | 保持唤醒 15 分钟 / 1 小时 / 2 小时 / 不限 / 关闭；打开系统设置的具体面板 |
+
+`ActionValue` 同步扩展为 `.number/.toggle/.choice`；`ActionInstance` 自定义解码兼容旧的 `value: Double`，历史 `actions.json` 无需迁移。
+模块可选实现 `ActionStateProviding`，面板打开时异步读取真实系统状态并显示在卡片上；执行成功后即时刷新。
+
+### 6.2 模块与动作清单
+
+| 模块 | 动作 | 实现方式 |
+|---|---|---|
+| 外观与桌面 | 深色模式 | AppleScript → System Events appearance |
+| | 显示/隐藏桌面图标 | `defaults write com.apple.finder CreateDesktop` + 重启访达 |
+| | 程序坞自动隐藏 | `defaults write com.apple.dock autohide` + 重启程序坞 |
+| | 夜览 | 私有框架 CoreBrightness（不可用则提示） |
+| 声音与显示 | 音量 | osascript（沿用） |
+| | 静音 | osascript `set volume output muted` |
+| | 麦克风静音 | CoreAudio 输入音量置 0 / 恢复 |
+| | 屏幕亮度 | 私有框架 DisplayServices |
+| 电源与会话 | 保持唤醒 | `caffeinate -dims [-t 秒]`，进程由模块托管 |
+| | 启动屏幕保护 | `open -a ScreenSaverEngine` |
+| | 锁定屏幕 / 睡眠 | `pmset displaysleepnow` / `pmset sleepnow` |
+| 存储与磁盘 | 清空废纸篓（二次确认） | AppleScript → Finder |
+| | 推出所有磁盘 | AppleScript → Finder ejectable disks |
+| 连接 | 蓝牙开关 | 私有框架 IOBluetooth |
+| 系统设置 | 打开显示器/声音/网络/蓝牙/电池/外观/隐私/键盘/桌面与程序坞 | `x-apple.systempreferences:` URL |
+
+说明：低电量模式需管理员权限（`pmset`），勿扰/专注需 Shortcuts 自动化，隐藏菜单栏需重新登录——这三项列入后续路线图，不在本轮强行实现。
+
+### 6.3 交互
+
+- 卡片：开关型显示「已开启/已关闭」药丸；选项型显示当前选项；数值型显示数值。
+- 预览：数值→滑块，开关→大开关，选项→分段选择。
+- 破坏性动作（清空废纸篓）需连续按两次回车确认。
+- 搜索同时匹配中文名、英文名与同义词（如「夜间」「dark」「dock」）。
