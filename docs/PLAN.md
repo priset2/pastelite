@@ -47,3 +47,32 @@
 - ⇧⌘V 呼出/隐藏；搜索实时过滤；←→ 切换；↵ 粘贴到上一个应用；⌘1–9 快速粘贴；⌘⌫ 删除；⌘ 点击菜单可置顶/复制
 - 重启应用后历史仍在；超过上限自动淘汰；连续复制相同内容不重复
 - 密码管理器等标记 `Concealed` 的内容不记录；排除列表中的应用不记录
+
+## 5. 第二阶段：文件类型 / 跨设备 / iCloud 同步
+
+### 5.1 目标与范围
+
+| 需求 | 方案 | 本期范围 |
+|---|---|---|
+| 支持尽可能多的文件类型 | 读取时保留原始 pasteboard 类型，写回时原样还原 | 文本、链接、RTF/HTML 富文本、颜色、PNG/TIFF/JPEG/GIF/WebP/HEIC 等位图、PDF、多文件/文件夹；声音/影片以文件形式支持 |
+| 苹果跨设备粘贴 | ① 兼容系统「通用剪贴板」；② iCloud `inbox/` 收件箱 + iPhone 快捷指令 | 通用剪贴板内容照常入历史；inbox 文本/文件自动导入 |
+| iCloud 同步 | iCloud Drive 文件夹多设备快照合并（ad-hoc 签名下无 CloudKit 权限，因此不用 CloudKit） | 文本/链接/富文本/颜色 + ≤2 MB 图片同步；文件卡（本机路径）不同步 |
+
+### 5.2 关键设计
+
+- **富内容**：`ClipKind` 新增 `richText / color / pdf`；`ClipPayload` 新增 `.rich(.rtf/.html 数据)`、`.color(hex)`、`.pdf(data)`；`ClipItem` 新增 `richTextData / htmlData / colorHex`（JSON 内 base64）。粘贴时按 `声明类型 → 写入` 顺序还原，纯文本模式只写 `public.utf8-plain-text`。
+- **通用剪贴板**：系统限制，iPhone 复制的内容只有 Mac 上实际粘贴一次后才会出现在本地 pasteboard，PasteLite 随即入历史；PasteLite 自己写回剪贴板时用 `sync()` 避免自记录，不干扰 Handoff。
+- **iCloud 同步（无服务器、无 CloudKit）**：目录 `~/Library/Mobile Documents/com~apple~CloudDocs/PasteLite/`
+  - `devices/<设备ID>.json`：每台 Mac 只写自己的快照（最近 N 条、去文件卡），不覆盖他人文件，天然无写冲突。
+  - `Images/<digest>.png`：小图片按内容摘要命名，多设备共享去重。
+  - `tombstones.json`：删除记录（指纹），合并时跳过，解决"删了又被同步回来"。
+  - 合并算法在 Core（`SyncMerge`，纯函数可测）：按指纹去重，保留更早的 `createdAt`，置顶取或，受本机限额约束。
+  - 触发：启动、历史变化去抖 5 s、每 60 s 轮询目录、面板呼出。目录不存在（未登录 iCloud）则功能自动禁用并在设置里提示。
+- **inbox 收件箱**：iPhone「快捷指令」→ 接收共享表单/文本 → 「存储文件」到 iCloud 云盘 `PasteLite/inbox/`。Mac 端扫描 `*.txt / *.rtf / *.html / *.png / *.jpg / *.pdf`，导入后移入 `inbox/done/`。形成 iPhone → Mac 的单向推送通道。
+
+### 5.3 实施顺序
+
+1. `feat(core)` 富内容模型 + `SyncMerge` 纯函数 + 测试
+2. `feat(infra)` 读取器/写回/工厂支持新类型；`ICloudSyncService`、`TombstoneStore`、`InboxImporter`
+3. `feat(ui)` 卡片/预览/主题支持新类型；设置新增「同步」页；主界面同步状态
+4. `docs` 更新架构与路线图
