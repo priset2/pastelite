@@ -41,3 +41,16 @@ docs/               PLAN · ARCHITECTURE · ROADMAP
 ```
 
 详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
+## AI Agent 接口
+
+PasteLite 可以被本机 AI agent 直接调用：本地 HTTP + Bearer token，默认 `127.0.0.1:47820`，只监听回环。
+
+- 开启：设置 → 模块 → Agent 接口（token 存在 `~/Library/Application Support/PasteLite/agent-token.txt`，权限 600）
+- 文档：`docs/AGENT-API.md`
+- 命令行：`./scripts/pastelite-agent health`、`clips --limit 5`、`add "文字"`、`run system.volume '{"value":40}'`
+
+```bash
+TOKEN=$(cat ~/Library/Application\ Support/PasteLite/agent-token.txt)
+curl -s localhost:47820/v1/health -H "Authorization: Bearer $TOKEN"
+```

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# PasteLite Agent CLI：把 HTTP 接口包成命令行，方便 agent / 终端直接调用。
+#
+# 用法：
+#   ./scripts/pastelite-agent health
+#   ./scripts/pastelite-agent clips --limit 5
+#   ./scripts/pastelite-agent clip <id>
+#   ./scripts/pastelite-agent copy <id>
+#   ./scripts/pastelite-agent paste <id>
+#   ./scripts/pastelite-agent add "要复制的文字"
+#   ./scripts/pastelite-agent actions
+#   ./scripts/pastelite-agent run system.volume '{"value":40}'
+#   ./scripts/pastelite-agent categories
+#   ./scripts/pastelite-agent category "本周素材"
+#   ./scripts/pastelite-agent assign <card-id> '["分类ID"]'
+#
+# 环境变量：PASTELITE_PORT（默认 47820）、PASTELITE_TOKEN（默认读 token 文件）
+
+set -euo pipefail
+
+TOKEN_FILE="$HOME/Library/Application Support/PasteLite/agent-token.txt"
+TOKEN="${PASTELITE_TOKEN:-$(cat "$TOKEN_FILE" 2>/dev/null || true)}"
+PORT="${PASTELITE_PORT:-47820}"
+BASE="http://127.0.0.1:${PORT}/v1"
+
+if [ -z "$TOKEN" ]; then
+  echo "找不到 agent token：先在 PasteLite 设置 → 模块 → Agent 接口中开启" >&2
+  exit 1
+fi
+
+call() {
+  local method="$1" path="$2" body="${3:-}"
+  if [ -n "$body" ]; then
+    curl -sS -X "$method" "${BASE}${path}" \
+      -H "Authorization: Bearer ${TOKEN}" \
+      -H 'Content-Type: application/json' \
+      -d "$body"
+  else
+    curl -sS -X "$method" "${BASE}${path}" -H "Authorization: Bearer ${TOKEN}"
+  fi
+}
+
+cmd="${1:-health}"
+shift || true
+
+case "$cmd" in
+  health)     call GET /health ;;
+  clips)
+    query=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --limit) query="${query}&limit=$2"; shift 2 ;;
+        --kind)  query="${query}&kind=$2"; shift 2 ;;
+        --q)     query="${query}&q=$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    call GET "/clips?${query#&}"
+    ;;
+  clip)       call GET "/clips/$1" ;;
+  copy)       call GET "/clips/$1/copy" ;;
+  paste)      call GET "/clips/$1/paste" ;;
+  delete)     call DELETE "/clips/$1" ;;
+  add)        call POST /clips "{\"text\": $(printf '%s' "$1" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')}" ;;
+  actions)    call GET /actions ;;
+  run)        call POST "/actions/$1" "${2:-{\}}" ;;
+  categories) call GET /categories ;;
+  category)   call POST /categories "{\"name\": $(printf '%s' "$1" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')}" ;;
+  assign)     call POST "/cards/$1/categories" "{\"ids\": $2}" ;;
+  *)
+    echo "未知命令：$cmd" >&2
+    sed -n '3,18p' "$0" >&2
+    exit 2
+    ;;
+esac
+
+echo

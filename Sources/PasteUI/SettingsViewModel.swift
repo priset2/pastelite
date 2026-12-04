@@ -34,6 +34,30 @@ public final class SettingsViewModel: ObservableObject {
         observeActivation()
     }
 
+    // MARK: - Agent 接口
+
+    /// 重新生成 token 后需要重启服务，由 AppContainer 注入
+    public var onAgentTokenRegenerated: (() -> Void)?
+
+    public var agentToken: String {
+        AgentTokenStore.currentToken() ?? AgentTokenStore.loadOrCreate()
+    }
+
+    public var agentEndpoint: String {
+        "http://127.0.0.1:\(settings.agentAPIPort)/v1"
+    }
+
+    public func regenerateAgentToken() {
+        _ = AgentTokenStore.regenerate()
+        onAgentTokenRegenerated?()
+        objectWillChange.send()
+    }
+
+    public func copyAgentToken() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(agentToken, forType: .string)
+    }
+
     public var appVersion: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         return short.flatMap { $0.isEmpty ? nil : $0 } ?? "开发版"

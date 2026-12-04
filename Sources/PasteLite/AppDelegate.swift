@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         container.watcher.start()
         container.syncService.start()
+        container.startAgentServerIfNeeded()
 
         container.onOpenSettings = { [weak self] in
             self?.container.settingsWindow.show()

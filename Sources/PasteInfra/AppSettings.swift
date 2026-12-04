@@ -56,6 +56,8 @@ public final class AppSettings: ObservableObject {
         static let launchAtLogin = "launchAtLogin"
         static let excludedApps = "excludedApps"
         static let syncEnabled = "syncEnabled"
+        static let agentAPIEnabled = "agentAPIEnabled"
+        static let agentAPIPort = "agentAPIPort"
     }
 
     private let defaults: UserDefaults
@@ -86,6 +88,23 @@ public final class AppSettings: ObservableObject {
     @Published public var syncEnabled: Bool {
         didSet { defaults.set(syncEnabled, forKey: Keys.syncEnabled) }
     }
+    /// 允许本地 AI agent 通过 HTTP 调用（只监听 127.0.0.1）
+    @Published public var agentAPIEnabled: Bool {
+        didSet {
+            defaults.set(agentAPIEnabled, forKey: Keys.agentAPIEnabled)
+            if oldValue != agentAPIEnabled { onAgentAPIChanged?(agentAPIEnabled) }
+        }
+    }
+    /// Agent 接口端口
+    @Published public var agentAPIPort: Int {
+        didSet {
+            defaults.set(agentAPIPort, forKey: Keys.agentAPIPort)
+            if oldValue != agentAPIPort, agentAPIEnabled { onAgentAPIChanged?(true) }
+        }
+    }
+
+    public var onAgentAPIChanged: ((Bool) -> Void)?
+
     /// 窗口固定显示在哪块屏幕；空 = 跟随鼠标
     @Published public var preferredScreenName: String {
         didSet { defaults.set(preferredScreenName, forKey: Keys.preferredScreen) }
@@ -121,6 +140,9 @@ public final class AppSettings: ObservableObject {
         self.historyLimit = storedLimit > 0 ? storedLimit : 500
         self.launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
         self.excludedApps = defaults.dictionary(forKey: Keys.excludedApps) as? [String: String] ?? [:]
+        self.agentAPIEnabled = defaults.bool(forKey: Keys.agentAPIEnabled)
+        let storedPort = defaults.integer(forKey: Keys.agentAPIPort)
+        self.agentAPIPort = storedPort > 0 ? storedPort : 47820
         if defaults.object(forKey: Keys.syncEnabled) == nil {
             self.syncEnabled = ICloudSyncService.iCloudRoot() != nil   // 首次：有 iCloud 云盘即默认开启
         } else {

@@ -297,6 +297,11 @@ public final class PanelViewModel: ObservableObject {
     }
 
     @discardableResult
+    /// Agent 接口改了分类后，让面板重新读取
+    public func reloadCategories() {
+        categories = categoryStore.load()
+    }
+
     public func createCategory(named rawName: String) -> ClipCategory? {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }

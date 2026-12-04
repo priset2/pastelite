@@ -67,6 +67,52 @@ final class AppContainer {
             .store(in: &cancellables)
     }
 
+    // MARK: - Agent 接口
+
+    /// agentToken 只在启用时生成，避免无谓地在磁盘上留文件
+    private(set) lazy var agentRouter: AgentRouter = {
+        let router = AgentRouter(repository: repository, registry: registry,
+                                 categoryStore: categoryStore, pasteService: pasteService)
+        router.onCategoriesChanged = { [weak self] in
+            Task { @MainActor in self?.panelViewModel.reloadCategories() }
+        }
+        return router
+    }()
+
+    private(set) lazy var agentServer: AgentServer = {
+        let router = agentRouter
+        return AgentServer(token: AgentTokenStore.loadOrCreate()) { request in
+            await router.handle(request)
+        }
+    }()
+
+    var agentToken: String { AgentTokenStore.loadOrCreate() }
+
+    func startAgentServerIfNeeded() {
+        settings.onAgentAPIChanged = { [weak self] enabled in
+            Task { @MainActor in self?.applyAgentSetting(enabled: enabled) }
+        }
+        applyAgentSetting(enabled: settings.agentAPIEnabled)
+    }
+
+    func restartAgentServer() {
+        agentServer.stop()
+        let router = agentRouter
+        agentServer = AgentServer(token: AgentTokenStore.loadOrCreate()) { request in
+            await router.handle(request)
+        }
+        applyAgentSetting(enabled: settings.agentAPIEnabled)
+    }
+
+    private func applyAgentSetting(enabled: Bool) {
+        guard enabled else {
+            agentServer.stop()
+            return
+        }
+        agentServer.stop()
+        agentServer.start(port: UInt16(clamping: settings.agentAPIPort))
+    }
+
     // MARK: - 面板
 
     private(set) lazy var panelViewModel: PanelViewModel = {
@@ -102,10 +148,14 @@ final class AppContainer {
 
     // MARK: - 设置
 
-    lazy var settingsViewModel = SettingsViewModel(
-        settings: settings, repository: repository, registry: registry,
-        sync: syncService, ai: aiChatViewModel
-    )
+    lazy var settingsViewModel: SettingsViewModel = {
+        let viewModel = SettingsViewModel(
+            settings: settings, repository: repository, registry: registry,
+            sync: syncService, ai: aiChatViewModel
+        )
+        viewModel.onAgentTokenRegenerated = { [weak self] in self?.restartAgentServer() }
+        return viewModel
+    }()
 
     lazy var settingsWindow = SettingsWindowController(viewModel: settingsViewModel, router: settingsRouter)
 

@@ -402,8 +402,55 @@ private struct SyncTab: View {
 private struct ModulesTab: View {
     @ObservedObject var viewModel: SettingsViewModel
 
+    @ObservedObject private var settings: AppSettings
+    @State private var showToken = false
+
+    init(viewModel: SettingsViewModel) {
+        self.viewModel = viewModel
+        self.settings = viewModel.settings
+    }
+
     var body: some View {
         Form {
+            Section {
+                Toggle("允许 AI Agent 调用", isOn: Binding(
+                    get: { settings.agentAPIEnabled },
+                    set: { settings.agentAPIEnabled = $0 }
+                ))
+                LabeledContent("监听地址") {
+                    Text("127.0.0.1:\(String(settings.agentAPIPort))")
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("端口") {
+                    TextField("端口", value: Binding(
+                        get: { settings.agentAPIPort },
+                        set: { if $0 > 1024 && $0 < 65535 { settings.agentAPIPort = $0 } }
+                    ), format: .number.grouping(.never))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 90)
+                }
+                HStack(spacing: 8) {
+                    Text(showToken ? viewModel.agentToken : String(repeating: "•", count: 24))
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(showToken ? "隐藏" : "显示") { showToken.toggle() }
+                        .buttonStyle(.borderless)
+                    Button("复制") { viewModel.copyAgentToken() }
+                    Button("重置") { viewModel.regenerateAgentToken() }
+                }
+                Text("接口为本地 HTTP + Bearer token，只监听回环地址；关闭开关即停止监听。接口文档见 docs/AGENT-API.md。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Agent 接口")
+            } footer: {
+                Text("开启后，任何本机 agent 都可用 curl 或 HTTP 客户端读写卡片、执行动作：\ncurl -s \(viewModel.agentEndpoint)/health -H \"Authorization: Bearer $TOKEN\"")
+                    .font(.system(.caption2, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+
             Section {
                 ForEach(viewModel.moduleSummaries, id: \.name) { module in
                     HStack(spacing: 10) {

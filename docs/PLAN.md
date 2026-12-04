@@ -149,3 +149,14 @@
 - **配色**：卡片头部用分类色（覆盖类型色），一眼区分「服务器 / 提示词 / 个人信息」这类分组。
 - **持久化**：`categories.json` 存分类；归属写在 `ClipItem.categoryIDs`（可选字段，旧数据无需迁移）。
 - **自动化**：`pastelite://filter?id=<分类ID>`、`pastelite://assign?index=<0..8>`，供快捷指令/脚本调用。
+
+## 10. Agent 接口（v1 已实现）
+
+把卡片语义暴露成 HTTP，agent 可以像人操作面板一样读写。
+
+- 传输：`127.0.0.1:47820`（可改端口）+ Bearer token，关掉开关即停止监听。
+- 能力：`/health`、`/clips`（列/建/取/复制/粘贴/删）、`/actions`（列/执行，破坏性需 `confirm`）、`/categories`、`/cards/{id}/categories`。
+- 分层：`PasteCore/AgentAPI.swift`（DTO 与信封）→ `PasteInfra/AgentRouter.swift`（业务路由，纯主线程、可单测）→ `PasteInfra/AgentServer.swift`（Network.framework 极简 HTTP/1.1）。网络层只做解析与鉴权，不掺业务。
+- 与 UI 的关系：agent 写历史 → 面板实时刷新（走仓库的 objectWillChange）；agent 改分类 → `PanelViewModel.reloadCategories()`。
+- 测试：`Tests/PasteInfraTests/AgentAPITests.swift`（路由 10 例 + HTTP 解析 3 例）。
+- 下一步：面板控制、AI 转发（`/v1/ai/ask`）、MCP 薄封装。
