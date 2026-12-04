@@ -28,6 +28,7 @@ struct ClipCard: View {
 
     @State private var hovering = false
     @State private var thumbnail: NSImage?
+    @Environment(\.colorScheme) private var colorScheme
 
     static let width: CGFloat = 200
     static let height: CGFloat = 262
@@ -98,17 +99,20 @@ struct ClipCard: View {
     }
 
     private var card: some View {
-        VStack(spacing: 0) {
-            header
-            content
-            footer
+        ZStack {
+            PaperUnderlay(corner: corner, index: index)
+
+            VStack(spacing: 0) {
+                header
+                content
+                footer
+            }
+            .frame(width: Self.width, height: Self.height)
+            .background(PaperSurface(kind: clipKind))
+            .clipShape(shape)
+            .overlay(edgeLight)
+            .overlay(selectedRing)
         }
-        .frame(width: Self.width, height: Self.height)
-        .clipShape(shape)
-        .liquidGlass(in: shape, tint: Color(nsColor: .windowBackgroundColor).opacity(0.72),
-                      fallback: AnyShapeStyle(Color(nsColor: .windowBackgroundColor)))
-        .overlay(edgeLight)
-        .overlay(selectedRing)
         // 接触阴影 + 环境阴影两层，比单层大阴影更有质感
         .shadow(color: .black.opacity(isSelected ? 0.10 : (hovering ? 0.08 : 0.05)), radius: 2, y: 1)
         .shadow(color: .black.opacity(isSelected ? 0.26 : (hovering ? 0.16 : 0.08)),
@@ -169,6 +173,7 @@ struct ClipCard: View {
                 .font(.system(size: 16, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
+                .shadow(color: .black.opacity(0.22), radius: 0.5, y: 1)
                 Text(entry.subtitle)
                     .font(.system(size: 12))
                     .monospacedDigit()
@@ -193,10 +198,39 @@ struct ClipCard: View {
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
         )
+        .overlay {
+            // 页头也是纸：同样的纤维，颜色更深一点，像一张彩色卡纸
+            Image(nsImage: PaperTexture.grain)
+                .resizable(resizingMode: .tile)
+                .opacity(colorScheme == .dark ? 0.20 : 0.26)
+                .blendMode(.softLight)
+                .allowsHitTesting(false)
+        }
         .overlay(alignment: .top) {
-            // 顶部高光，增加玻璃质感
-            LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center)
+            // 顶部受光
+            LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: .center)
                 .blendMode(.plusLighter)
+        }
+        .overlay(alignment: .bottom) {
+            // 页头与纸面的接缝：上亮下暗，像压出来的一道槽
+            VStack(spacing: 0) {
+                Rectangle().fill(.white.opacity(0.18)).frame(height: 0.8)
+                Rectangle().fill(.black.opacity(0.18)).frame(height: 0.8)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // 页头投在纸面上的影子，让卡纸有厚度
+            LinearGradient(colors: [.black.opacity(0.16), .clear],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 12)
+                .offset(y: 12)
+                .allowsHitTesting(false)
+        }
+        // 便签纸：一条半透明胶带压住页头与纸面的接缝
+        .overlay(alignment: .bottom) {
+            if isNoteKind {
+                tape.offset(y: 6)
+            }
         }
     }
 
@@ -219,6 +253,7 @@ struct ClipCard: View {
                     }
                 }
                 .padding(14)
+                .overlay { photoCorners.padding(8) }
             }
             .frame(maxHeight: .infinity)
 
@@ -345,7 +380,12 @@ struct ClipCard: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(Color.primary.opacity(0.03))
+        .background(PaperStyle.footer(dark: colorScheme == .dark))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(PaperStyle.separator(dark: colorScheme == .dark))
+                .frame(height: 0.5)
+        }
     }
 
     // MARK: - 右上角
@@ -367,6 +407,64 @@ struct ClipCard: View {
     }
 
     // MARK: - 辅助
+
+    private var isNoteKind: Bool {
+        guard case .clip(let item) = entry else { return false }
+        return item.kind == .text || item.kind == .link || item.kind == .richText
+    }
+
+    private var tape: some View {
+        Rectangle()
+            .fill(
+                LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.10)],
+                               startPoint: .top, endPoint: .bottom)
+            )
+            .overlay(alignment: .top) {
+                Rectangle().fill(.white.opacity(0.35)).frame(height: 0.6)
+            }
+            .mask(TornTapeShape())
+            .frame(width: 66, height: 15)
+            .rotationEffect(.degrees(-2.6))
+            .shadow(color: .black.opacity(0.08), radius: 1.2, y: 0.8)
+            .allowsHitTesting(false)
+    }
+
+    private var clipKind: ClipKind? {
+        if case .clip(let item) = entry { return item.kind }
+        return nil
+    }
+
+    /// 相册角贴：四个小三角，把图片“卡”进相纸
+    private var photoCorners: some View {
+        GeometryReader { geo in
+            let size: CGFloat = 12
+            let color = Color.black.opacity(0.20)
+            ZStack {
+                cornerShape(color: color).frame(width: size, height: size)
+                    .position(x: size / 2, y: size / 2)
+                cornerShape(color: color).rotationEffect(.degrees(90))
+                    .frame(width: size, height: size)
+                    .position(x: geo.size.width - size / 2, y: size / 2)
+                cornerShape(color: color).rotationEffect(.degrees(-90))
+                    .frame(width: size, height: size)
+                    .position(x: size / 2, y: geo.size.height - size / 2)
+                cornerShape(color: color).rotationEffect(.degrees(180))
+                    .frame(width: size, height: size)
+                    .position(x: geo.size.width - size / 2, y: geo.size.height - size / 2)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func cornerShape(color: Color) -> some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: 0))
+            path.addLine(to: CGPoint(x: 16, y: 0))
+            path.addLine(to: CGPoint(x: 0, y: 16))
+            path.closeSubpath()
+        }
+        .fill(color)
+    }
 
     private var imageKey: String? {
         if case .clip(let item) = entry, item.kind == .image { return item.imageFileName }
@@ -420,5 +518,28 @@ struct TogglePill: View {
         .frame(width: 46, height: 22)
         .background(Capsule().fill(isOn ? accent : Color.primary.opacity(0.16)))
         .animation(Motion.spring, value: isOn)
+    }
+}
+
+
+/// 撕下来的胶带：两端是不规则的断口，不是圆角矩形。
+struct TornTapeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let teeth = 5
+        let step = rect.height / CGFloat(teeth)
+        path.move(to: CGPoint(x: 1.5, y: 0))
+        path.addLine(to: CGPoint(x: rect.maxX, y: 0))
+        for i in 1...teeth {
+            let depth: CGFloat = i.isMultiple(of: 2) ? 2.2 : 0.4
+            path.addLine(to: CGPoint(x: rect.maxX - depth, y: step * CGFloat(i)))
+        }
+        path.addLine(to: CGPoint(x: 1.5, y: rect.maxY))
+        for i in stride(from: teeth - 1, through: 0, by: -1) {
+            let depth: CGFloat = i.isMultiple(of: 2) ? 2.2 : 0.4
+            path.addLine(to: CGPoint(x: 1.5 + depth, y: step * CGFloat(i)))
+        }
+        path.closeSubpath()
+        return path
     }
 }
