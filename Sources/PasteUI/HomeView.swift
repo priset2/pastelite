@@ -7,7 +7,8 @@ import PasteInfra
 /// 主界面状态
 @MainActor
 public final class HomeViewModel: ObservableObject {
-    @Published public var accessibilityGranted = AXIsProcessTrusted()
+    @Published public var accessibilityGranted = AccessibilityPermission.isGranted
+    private var activationObserver: NSObjectProtocol?
 
     public let settings: AppSettings
     public let repository: HistoryRepository
@@ -23,6 +24,11 @@ public final class HomeViewModel: ObservableObject {
         self.repository = repository
         self.registry = registry
         self.sync = sync
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshAccessibility() }
+        }
     }
 
     public var appVersion: String {
@@ -41,8 +47,21 @@ public final class HomeViewModel: ObservableObject {
             .sorted { $0.name < $1.name }
     }
 
-    public func refreshAccessibility() { accessibilityGranted = AXIsProcessTrusted() }
-    public func openAccessibilitySettings() { PasteService.openAccessibilitySettings() }
+    public func refreshAccessibility() {
+        let granted = AccessibilityPermission.isGranted
+        if granted != accessibilityGranted { accessibilityGranted = granted }
+    }
+    public func openAccessibilitySettings() { AccessibilityPermission.openSettings() }
+    public func reauthorizeAccessibility() {
+        _ = AccessibilityPermission.requestPrompt()
+        AccessibilityPermission.openSettings()
+        Task { @MainActor [weak self] in
+            for delay in [0.8, 1.8, 3.5] {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                self?.refreshAccessibility()
+            }
+        }
+    }
     public func clearHistory() {
         withAnimation(Motion.spring) { repository.removeAll() }
     }

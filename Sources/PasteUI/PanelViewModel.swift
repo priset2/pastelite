@@ -144,6 +144,17 @@ public final class PanelViewModel: ObservableObject {
         }
     }
 
+    /// 读取需要系统授权的动作状态（仅用户主动点「读取状态」时调用，避免打开面板就弹权限）
+    public func readConsentState() {
+        guard let def = previewEntry?.definition, def.stateNeedsConsent else { return }
+        refreshState(for: def)
+    }
+
+    public var previewNeedsStateRead: Bool {
+        guard let def = previewEntry?.definition else { return false }
+        return def.stateNeedsConsent && states[def.id] == nil
+    }
+
     /// 读取单个动作的实时状态（用于需要用户授权的动作）
     public func refreshState(for definition: ActionDefinition) {
         Task { [weak self, registry] in
@@ -220,9 +231,6 @@ public final class PanelViewModel: ObservableObject {
         }
         if case .actionCard(let card, let def) = entry {
             previewValue = card.instance.actionValue ?? def.parameter?.defaultValue ?? .number(0)
-        }
-        if let def = entry.definition, def.stateNeedsConsent, states[def.id] == nil {
-            refreshState(for: def)
         }
         withAnimation(Motion.softSpring) { previewEntry = entry }
     }

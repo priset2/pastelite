@@ -56,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             container.aiChatController.show()
         case "panel":
             container.panelController.show()
+        case "authorize":
+            container.settingsViewModel.reauthorizeAccessibility()
         case "settings":
             let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "tab" }?.value

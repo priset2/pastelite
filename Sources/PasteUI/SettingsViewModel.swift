@@ -13,7 +13,8 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var recordingTarget: RecordingTarget?
     public var isRecording: Bool { recordingTarget != nil }
     @Published public var errorMessage: String?
-    @Published public var accessibilityGranted = AXIsProcessTrusted()
+    @Published public var accessibilityGranted = AccessibilityPermission.isGranted
+    private var activationObserver: NSObjectProtocol?
 
     public let settings: AppSettings
     public let repository: HistoryRepository
@@ -30,6 +31,7 @@ public final class SettingsViewModel: ObservableObject {
         self.registry = registry
         self.sync = sync
         self.ai = ai
+        observeActivation()
     }
 
     public var appVersion: String {
@@ -80,11 +82,36 @@ public final class SettingsViewModel: ObservableObject {
     // MARK: - 权限
 
     public func refreshAccessibility() {
-        accessibilityGranted = AXIsProcessTrusted()
+        let granted = AccessibilityPermission.isGranted
+        Log.app.info("辅助功能当前状态：\(granted, privacy: .public)")
+        if granted != accessibilityGranted { accessibilityGranted = granted }
     }
 
     public func openAccessibilitySettings() {
-        PasteService.openAccessibilitySettings()
+        AccessibilityPermission.openSettings()
+    }
+
+    /// 清掉旧记录 → 用当前二进制重新登记 → 多次复查（用户勾选后无需重启应用）
+    public func reauthorizeAccessibility() {
+        _ = AccessibilityPermission.requestPrompt()
+        AccessibilityPermission.openSettings()
+        Task { @MainActor [weak self] in
+            for delay in [0.8, 1.8, 3.5] {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                self?.refreshAccessibility()
+            }
+        }
+    }
+
+    /// 从系统设置切回应用时自动刷新，不用手动点「重新检查」
+    private func observeActivation() {
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshAccessibility() }
+        }
     }
 
     // MARK: - 排除应用

@@ -30,8 +30,19 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-echo "▸ ad-hoc 签名"
-codesign --force --sign - "$APP" 2>&1 | grep -v "replacing existing signature" || true
+# 优先用稳定签名身份：ad-hoc 签名的授权记录绑定 cdhash，每次重建都会失效
+IDENTITY="${PASTELITE_SIGN_IDENTITY:-PasteLite Dev}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY" || security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
+  echo "▸ 签名：$IDENTITY"
+  if ! codesign --force --deep --sign "$IDENTITY" "$APP" >/tmp/pastelite-sign.log 2>&1; then
+    grep -v "replacing existing signature" /tmp/pastelite-sign.log || true
+    echo "  签名失败，回退 ad-hoc"
+    codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+  fi
+else
+  echo "▸ ad-hoc 签名（无稳定身份，重建后需重新授权辅助功能）"
+  codesign --force --sign - "$APP" 2>&1 | grep -v "replacing existing signature" || true
+fi
 
 SIZE=$(du -sh "$APP" | cut -f1)
 echo "✓ 已生成 ${APP} (${SIZE})"

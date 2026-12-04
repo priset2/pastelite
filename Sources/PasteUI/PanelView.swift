@@ -30,7 +30,9 @@ public struct PanelView: View {
                     onClose: { viewModel.closePreview() },
                     onConfirm: { viewModel.confirmPreview() },
                     onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
-                    onDelete: { viewModel.delete(entry) }
+                    onDelete: { viewModel.delete(entry) },
+                    needsStateRead: viewModel.previewNeedsStateRead,
+                    onRequestState: { viewModel.readConsentState() }
                 )
                 .transition(.scale(scale: 0.94).combined(with: .opacity))
                 .zIndex(1)

@@ -13,6 +13,8 @@ struct PreviewOverlay: View {
     let onConfirm: () -> Void
     let onCopy: () -> Void
     let onDelete: () -> Void
+    var needsStateRead: Bool = false
+    var onRequestState: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -67,7 +69,10 @@ struct PreviewOverlay: View {
             ClipPreviewContent(item: item)
 
         case .actionTemplate(let def), .actionCard(_, let def):
-            ActionPreviewContent(definition: def, value: $value, accent: accent)
+            ActionPreviewContent(
+                definition: def, value: $value, accent: accent,
+                needsStateRead: needsStateRead, onRequestState: onRequestState
+            )
         }
     }
 
@@ -110,6 +115,8 @@ private struct ActionPreviewContent: View {
     let definition: ActionDefinition
     @Binding var value: ActionValue
     let accent: Color
+    var needsStateRead: Bool = false
+    var onRequestState: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 18) {
@@ -131,6 +138,19 @@ private struct ActionPreviewContent: View {
                 Text("点击「执行」立即应用")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
+            }
+
+            if needsStateRead {
+                Button {
+                    onRequestState()
+                } label: {
+                    Label("读取当前状态", systemImage: "arrow.clockwise")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.bordered)
+                Text("首次读取会向系统申请一次权限")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
             }
 
             if let hint = definition.hint {

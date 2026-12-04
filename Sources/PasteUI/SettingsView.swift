@@ -99,10 +99,17 @@ private struct GeneralTab: View {
                     Text(viewModel.accessibilityGranted ? "已授权" : "未授权，无法向其它应用粘贴")
                         .foregroundStyle(.secondary)
                     if !viewModel.accessibilityGranted {
+                        Button("重新授权") { viewModel.reauthorizeAccessibility() }
+                            .controlSize(.small)
                         Button("打开系统设置") { viewModel.openAccessibilitySettings() }
+                            .controlSize(.small)
                     }
                     Button("重新检查") { viewModel.refreshAccessibility() }
                         .controlSize(.small)
+                }
+                if !viewModel.accessibilityGranted {
+                    Text("若系统设置里开关已是打开状态但仍显示未授权：把 PasteLite 的开关关掉再打开一次即可，应用会自动刷新状态。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
                 Text("权限")
