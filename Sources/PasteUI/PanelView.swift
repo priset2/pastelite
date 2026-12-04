@@ -349,6 +349,7 @@ public struct PanelView: View {
                             index: index,
                             isSelected: viewModel.selection == entry.id,
                             onHover: { viewModel.select(entry.id) },
+                            onSelect: { viewModel.select(entry.id) },
                             onActivate: { viewModel.activate(entry) },
                             onPreview: { viewModel.select(entry.id); viewModel.openPreview() },
                             onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
@@ -440,6 +441,7 @@ public struct PanelView: View {
     private var hints: some View {
         HStack(spacing: 20) {
             hint("←→", "选择")
+            hint("双击", "复制卡片")
             hint("↵", "粘贴 / 执行")
             hint("空格", "预览")
             hint("⌘⌫", "删除")

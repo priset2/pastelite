@@ -10,6 +10,7 @@ struct ClipCard: View {
     let index: Int
     let isSelected: Bool
     let onHover: () -> Void
+    let onSelect: () -> Void
     let onActivate: () -> Void
     let onPreview: () -> Void
     let onCopy: () -> Void
@@ -44,11 +45,22 @@ struct ClipCard: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: corner, style: .continuous) }
 
     var body: some View {
-        Button(action: onActivate) {
-            card
-        }
-        .buttonStyle(CardButtonStyle())
-        .contextMenu {
+        card
+            .contentShape(shape)
+            // Linux 式：单击只选中，双击才复制；动作卡片双击执行
+            .onTapGesture(count: 2) { handleClick(doubleClick: true) }
+            .onTapGesture { handleClick(doubleClick: false) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onActivate() }
+            .overlay(alignment: .bottom) {
+                if hovering, !entry.isAction {
+                    pastePill
+                        .padding(.bottom, 38)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+            }
+            .animation(Motion.quick, value: hovering)
+            .contextMenu {
             Button("粘贴") { onActivate() }
             if case .clip = entry {
                 Button("以纯文本粘贴") { onPastePlain() }
@@ -405,6 +417,36 @@ struct ClipCard: View {
         }
     }
 
+    // MARK: - 点击
+
+    private func handleClick(doubleClick: Bool) {
+        switch entry.clickIntent(doubleClick: doubleClick) {
+        case .select: onSelect()
+        case .copy: onCopy()
+        case .activate: onActivate()
+        }
+    }
+
+    /// 悬停时出现的「粘贴」小按钮：单击只选中之后，鼠标粘贴从这里走
+    private var pastePill: some View {
+        Button(action: onActivate) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.down.to.line.compact")
+                    .font(.system(size: 9.5, weight: .bold))
+                Text("粘贴")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .frame(height: 24)
+            .background(Capsule().fill(accent.opacity(0.94)))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.6))
+            .shadow(color: accent.opacity(0.28), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .help("粘贴这张卡片（也可以按 ↩）")
+    }
+
     // MARK: - 辅助
 
     private var isNoteKind: Bool {
@@ -460,14 +502,6 @@ struct ClipCard: View {
 }
 
 /// 按压回弹的按钮样式
-struct CardButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.965 : 1, anchor: .center)
-            .animation(.spring(response: 0.22, dampingFraction: 0.55), value: configuration.isPressed)
-    }
-}
-
 /// 卡片上的开关指示：胶囊 + 滑动圆点
 struct TogglePill: View {
     let isOn: Bool

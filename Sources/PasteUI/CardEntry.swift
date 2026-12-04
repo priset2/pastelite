@@ -111,3 +111,18 @@ public enum CardEntry: Identifiable, Hashable {
         }
     }
 }
+
+/// 鼠标点击卡片的语义：Linux 式「单击选中、双击复制」。
+public enum CardClickIntent: Equatable, Sendable {
+    case select
+    case copy
+    case activate
+}
+
+extension CardEntry {
+    /// 内容卡片双击复制；动作卡片没有可复制的正文，双击按「执行」处理
+    public func clickIntent(doubleClick: Bool) -> CardClickIntent {
+        guard doubleClick else { return .select }
+        return isAction ? .activate : .copy
+    }
+}
