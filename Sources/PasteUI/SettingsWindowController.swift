@@ -54,7 +54,7 @@ public final class SettingsWindowController {
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.setContentSize(NSSize(width: 560, height: 560))
+        window.setContentSize(NSSize(width: 720, height: 560))
         self.window = window
         return window
     }

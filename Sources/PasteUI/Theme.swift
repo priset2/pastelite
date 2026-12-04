@@ -167,7 +167,14 @@ extension View {
 
 /// 弹性动画，统一面板内的交互手感
 enum Motion {
-    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.72)
-    static let softSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
-    static let quick = Animation.easeOut(duration: 0.15)
+    /// 卡片悬停 / 选中：略带回弹，但不过冲
+    static let spring = Animation.spring(response: 0.38, dampingFraction: 0.80)
+    /// 面板、预览层这类大块进出
+    static let softSpring = Animation.spring(response: 0.50, dampingFraction: 0.86)
+    /// 小控件（胶囊、开关、数值）
+    static let quick = Animation.spring(response: 0.24, dampingFraction: 0.9)
+    /// 胶囊选中态滑动
+    static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.86)
+    /// 环境级渐隐（背景压暗、光晕）
+    static let ambient = Animation.easeInOut(duration: 0.5)
 }

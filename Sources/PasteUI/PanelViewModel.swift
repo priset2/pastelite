@@ -70,6 +70,12 @@ public final class PanelViewModel: ObservableObject {
             .sink { [weak self] _, _ in
                 guard let self else { return }
                 let entries = self.filteredEntries
+                if self.justOpened, !entries.isEmpty {
+                    // 刚打开时仓库可能还在加载，数据到位后重新定位到最新一张
+                    self.selection = entries.first?.id
+                    self.displayToken += 1
+                    return
+                }
                 if let selection = self.selection, entries.contains(where: { $0.id == selection }) {
                     // 选中项仍存在，保持
                 } else {
@@ -132,7 +138,18 @@ public final class PanelViewModel: ObservableObject {
         return nil
     }
 
+    /// 每次面板打开自增，用于让列表把滚动位置重置到最新一张
+    @Published public private(set) var displayToken = 0
+
+    private var justOpened = false
+
     public func prepare() {
+        displayToken += 1
+        justOpened = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            self.justOpened = false
+        }
         query = ""
         previewEntry = nil
         pendingDestructiveID = nil

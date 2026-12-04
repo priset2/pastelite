@@ -7,6 +7,7 @@ public struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
     @FocusState private var searchFocused: Bool
     @State private var appeared = false
+    @Namespace private var chipNamespace
     @State private var isCreatingCategory = false
     @State private var newCategoryName = ""
     @FocusState private var newCategoryFocused: Bool
@@ -20,9 +21,31 @@ public struct PanelView: View {
             // 面板玻璃底
             Color.clear
                 .liquidGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 0.8
+                        )
+                        .allowsHitTesting(false)
+                )
                 .ignoresSafeArea()
 
-            content.glassContainer(spacing: 6)
+            content
+                .glassContainer(spacing: 6)
+                .blur(radius: viewModel.previewEntry == nil ? 0 : 2)
+                .scaleEffect(viewModel.previewEntry == nil ? 1 : 0.985)
+                .animation(Motion.ambient, value: viewModel.previewEntry?.id)
+
+            if viewModel.previewEntry != nil {
+                Color.black.opacity(0.10)
+                    .background(.ultraThinMaterial)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .zIndex(0.5)
+                    .onTapGesture { viewModel.closePreview() }
+            }
 
             if let entry = viewModel.previewEntry {
                 PreviewOverlay(
@@ -37,8 +60,9 @@ public struct PanelView: View {
                     needsStateRead: viewModel.previewNeedsStateRead,
                     onRequestState: { viewModel.readConsentState() }
                 )
-                .transition(.scale(scale: 0.94).combined(with: .opacity))
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
                 .zIndex(1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             if let notice = viewModel.notice {
@@ -55,8 +79,9 @@ public struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scaleEffect(appeared ? 1 : 0.97, anchor: .bottom)
+        .scaleEffect(appeared ? 1 : 0.965, anchor: .bottom)
         .opacity(appeared ? 1 : 0)
+        .blur(radius: appeared ? 0 : 10)
         .onAppear {
             searchFocused = true
             withAnimation(Motion.softSpring) { appeared = true }
@@ -105,6 +130,11 @@ public struct PanelView: View {
         .padding(.horizontal, 16)
         .frame(width: 420, height: 46)
         .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+        .overlay(
+            Capsule().strokeBorder(Color.accentColor.opacity(searchFocused ? 0.45 : 0), lineWidth: 1.5)
+        )
+        .shadow(color: Color.accentColor.opacity(searchFocused ? 0.16 : 0), radius: 10, y: 2)
+        .animation(Motion.quick, value: searchFocused)
     }
 
     private var aiEntryButton: some View {
@@ -227,11 +257,17 @@ public struct PanelView: View {
             .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.72))
             .padding(.horizontal, 11)
             .frame(height: 28)
-            .background(Capsule().fill(isSelected ? color : Color.clear))
+            .background {
+                if isSelected {
+                    Capsule().fill(color)
+                        .matchedGeometryEffect(id: "chipSelection", in: chipNamespace)
+                }
+            }
             .overlay(Capsule().strokeBorder(Color.primary.opacity(isSelected ? 0 : 0.08), lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .animation(Motion.snappy, value: isSelected)
     }
 
     private var cards: some View {
@@ -265,6 +301,9 @@ public struct PanelView: View {
                             }
                         )
                         .id(entry.id)
+                        .opacity(appeared ? 1 : 0)
+                        .offset(y: appeared ? 0 : 14)
+                        .animation(Motion.softSpring.delay(Double(min(index, 8)) * 0.022), value: appeared)
                         .transition(.asymmetric(
                             insertion: .move(edge: .bottom).combined(with: .opacity),
                             removal: .scale(scale: 0.9).combined(with: .opacity)
@@ -277,25 +316,55 @@ public struct PanelView: View {
             }
             .onChange(of: viewModel.selection) { _, id in
                 guard let id else { return }
-                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                withAnimation(Motion.spring) { proxy.scrollTo(id, anchor: .center) }
             }
+            .onChange(of: viewModel.filter) { _, _ in
+                guard let id = viewModel.filteredEntries.first?.id else { return }
+                withAnimation(Motion.spring) { proxy.scrollTo(id, anchor: .leading) }
+            }
+            .onAppear { snapToLeading(proxy) }
+            .onChange(of: viewModel.displayToken) { _, _ in snapToLeading(proxy) }
+        }
+    }
+
+    /// 面板每次打开都回到最新一张（ScrollView 会记住上次偏移，需要显式拉回）
+    private func snapToLeading(_ proxy: ScrollViewProxy) {
+        guard let id = viewModel.filteredEntries.first?.id else { return }
+        viewModel.selection = id
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { proxy.scrollTo(id, anchor: .leading) }
         }
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: viewModel.query.isEmpty ? "clipboard" : "magnifyingglass")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(.secondary)
-                .symbolRenderingMode(.hierarchical)
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(colors: [Color.accentColor.opacity(0.16), .clear],
+                                       center: .center, startRadius: 2, endRadius: 54)
+                    )
+                    .frame(width: 108, height: 108)
+                Image(systemName: viewModel.query.isEmpty ? "clipboard" : "magnifyingglass")
+                    .font(.system(size: 34, weight: .ultraLight))
+                    .foregroundStyle(
+                        LinearGradient(colors: [Color.accentColor.opacity(0.85), Color.accentColor.opacity(0.45)],
+                                       startPoint: .top, endPoint: .bottom)
+                    )
+                    .symbolRenderingMode(.hierarchical)
+            }
             Text(viewModel.query.isEmpty ? "还没有剪贴板记录" : "没有匹配的卡片")
-                .font(.system(size: 16))
+                .font(.system(size: 16, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
-            Text(viewModel.query.isEmpty ? "复制任意内容后会出现在这里" : "换个关键词试试")
-                .font(.system(size: 13))
+            Text(viewModel.query.isEmpty ? "复制任意内容后会出现在这里" : "换个关键词，或切换到「全部」")
+                .font(.system(size: 12.5))
                 .foregroundStyle(.tertiary)
         }
         .frame(width: 640, height: 256)
+        .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
 
     private var hints: some View {

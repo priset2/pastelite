@@ -18,6 +18,8 @@ public final class PanelController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private var previousApp: NSRunningApplication?
     private var isHiding = false
+    /// 刚显示的短暂窗口期内忽略失焦事件（面板首次抢焦点时可能先收到一次 resignKey）
+    private var shownAt = Date.distantPast
 
     public var isVisible: Bool { panel.isVisible }
     /// 显示前回调（用于补一次剪贴板读取）
@@ -27,7 +29,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
         self.viewModel = viewModel
         self.pasteService = pasteService
         panel = Panel(
-            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 400),
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 432),
             styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
@@ -69,26 +71,16 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     public func show() {
         guard !panel.isVisible else { return }
+        shownAt = Date()
         previousApp = NSWorkspace.shared.frontmostApplication
         onWillShow?()
         viewModel.prepare()
         layoutPanel()
 
-        let final = panel.frame
-        var start = final
-        start.origin.y -= 30
-        panel.setFrame(start, display: false)
-        panel.alphaValue = 0
         NSApp.activate(ignoringOtherApps: true)
+        panel.alphaValue = 1
         panel.makeKeyAndOrderFront(nil)
         installKeyMonitor()
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.45
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
-            panel.animator().setFrame(final, display: true)
-            panel.animator().alphaValue = 1
-        }
     }
 
     public func hide() {
@@ -96,28 +88,16 @@ public final class PanelController: NSObject, NSWindowDelegate {
         isHiding = true
         viewModel.previewEntry = nil
         removeKeyMonitor()
-        let final = panel.frame
-        var target = final
-        target.origin.y -= 24
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
-            panel.animator().setFrame(target, display: true)
-        }, completionHandler: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.panel.orderOut(nil)
-                self.panel.alphaValue = 1
-                self.panel.setFrame(final, display: false)
-                self.isHiding = false
-            }
-        })
+        // 直接收起：窗口动画在后台/非活跃上下文里可能不执行，统一交给 SwiftUI 处理观感
+        panel.alphaValue = 0
+        panel.orderOut(nil)
+        panel.alphaValue = 1
+        isHiding = false
     }
 
     private func layoutPanel() {
         let frame = ScreenTargeting.bottomCenter(
-            size: NSSize(width: 1200, height: 400),
+            size: NSSize(width: 1200, height: 432),
             preferredName: viewModel.settings.preferredScreenName,
             bottomInset: 10
         )
@@ -178,6 +158,8 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     public func windowDidResignKey(_ notification: Notification) {
         // 失去焦点即收起（例如 ⌘Tab 切换应用、点击其它窗口）
+        // 刚弹出 0.35s 内的失焦不算：首次抢焦点时系统会先发一次 resignKey
+        guard Date().timeIntervalSince(shownAt) > 0.35 else { return }
         if panel.isVisible, !isHiding {
             hide()
         }

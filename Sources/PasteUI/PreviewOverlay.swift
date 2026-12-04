@@ -25,12 +25,30 @@ struct PreviewOverlay: View {
             actions
         }
         .padding(22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 不再铺满整个面板：按内容限宽限高，像一张浮起来的卡片
+        .frame(maxWidth: 760, maxHeight: previewHeight)
         .liquidGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous),
                      tint: Color(nsColor: .windowBackgroundColor).opacity(0.88),
                      fallback: AnyShapeStyle(.thickMaterial))
         .padding(14)
-        .shadow(color: .black.opacity(0.18), radius: 24, y: 8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+                .padding(14)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+        .shadow(color: .black.opacity(0.24), radius: 34, y: 14)
+    }
+
+    /// 预览卡片高度：媒体类给足空间，文本/动作按内容收紧，避免大片空白
+    private var previewHeight: CGFloat {
+        guard case .clip(let item) = entry else { return 234 }
+        switch item.kind {
+        case .image, .pdf, .color: return 300
+        case .file: return 240
+        default: return 210
+        }
     }
 
     private var accent: Color {

@@ -15,35 +15,84 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        TabView(selection: $router.tab) {
-            GeneralTab(viewModel: viewModel)
-                .tabItem { Label("通用", systemImage: "gearshape") }
-                .tag(SettingsTab.general)
-            HotkeyTab(viewModel: viewModel)
-                .tabItem { Label("快捷键", systemImage: "keyboard") }
-                .tag(SettingsTab.hotkey)
+        HStack(spacing: 0) {
+            List(selection: Binding(get: { router.tab }, set: { router.tab = $0 ?? .general })) {
+                ForEach(tabs, id: \.self) { tab in
+                    Label(tab.title, systemImage: tab.icon)
+                        .tag(tab)
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(width: 178)
+
+            Divider().opacity(0.5)
+
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 720, height: 560)
+    }
+}
+
+private extension SettingsView {
+    var tabs: [SettingsTab] {
+        SettingsTab.allCases.filter { tab in
+            switch tab {
+            case .ai: return viewModel.ai != nil
+            case .sync: return viewModel.sync != nil
+            default: return true
+            }
+        }
+    }
+
+    @ViewBuilder
+    var detail: some View {
+        switch router.tab {
+        case .general: GeneralTab(viewModel: viewModel)
+        case .hotkey: HotkeyTab(viewModel: viewModel)
+        case .ai:
             if let ai = viewModel.ai {
                 AITab(ai: ai, settingsViewModel: viewModel)
-                    .tabItem { Label("AI", systemImage: "sparkles") }
-                    .tag(SettingsTab.ai)
+            } else {
+                EmptyView()
             }
-            PrivacyTab(viewModel: viewModel)
-                .tabItem { Label("隐私", systemImage: "hand.raised") }
-                .tag(SettingsTab.privacy)
+        case .privacy: PrivacyTab(viewModel: viewModel)
+        case .sync:
             if let sync = viewModel.sync {
                 SyncTab(viewModel: viewModel, sync: sync)
-                    .tabItem { Label("同步", systemImage: "icloud") }
-                    .tag(SettingsTab.sync)
+            } else {
+                EmptyView()
             }
-            ModulesTab(viewModel: viewModel)
-                .tabItem { Label("模块", systemImage: "puzzlepiece.extension") }
-                .tag(SettingsTab.modules)
-            AboutTab(viewModel: viewModel)
-                .tabItem { Label("关于", systemImage: "info.circle") }
-                .tag(SettingsTab.about)
+        case .modules: ModulesTab(viewModel: viewModel)
+        case .about: AboutTab(viewModel: viewModel)
         }
-        .padding(.top, 14)
-        .frame(width: 560, height: 580)
+    }
+}
+
+extension SettingsTab {
+    var title: String {
+        switch self {
+        case .general: return "通用"
+        case .hotkey: return "快捷键"
+        case .ai: return "AI"
+        case .privacy: return "隐私"
+        case .sync: return "同步"
+        case .modules: return "模块"
+        case .about: return "关于"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general: return "gearshape"
+        case .hotkey: return "keyboard"
+        case .ai: return "sparkles"
+        case .privacy: return "hand.raised"
+        case .sync: return "icloud"
+        case .modules: return "puzzlepiece.extension"
+        case .about: return "info.circle"
+        }
     }
 }
 

@@ -96,24 +96,44 @@ struct ClipCard: View {
         .clipShape(shape)
         .liquidGlass(in: shape, tint: Color(nsColor: .windowBackgroundColor).opacity(0.72),
                       fallback: AnyShapeStyle(Color(nsColor: .windowBackgroundColor)))
+        .overlay(edgeLight)
         .overlay(selectedRing)
-        .offset(y: hovering ? -6 : 0)
-        .shadow(color: .black.opacity(isSelected ? 0.22 : (hovering ? 0.14 : 0.07)),
-                radius: isSelected ? 16 : (hovering ? 12 : 6), y: isSelected ? 8 : 4)
+        // 接触阴影 + 环境阴影两层，比单层大阴影更有质感
+        .shadow(color: .black.opacity(isSelected ? 0.10 : (hovering ? 0.08 : 0.05)), radius: 2, y: 1)
+        .shadow(color: .black.opacity(isSelected ? 0.26 : (hovering ? 0.16 : 0.08)),
+                radius: isSelected ? 22 : (hovering ? 16 : 8), y: isSelected ? 12 : (hovering ? 9 : 5))
+        .scaleEffect(isSelected ? 1.035 : (hovering ? 1.02 : 1))
+        .offset(y: isSelected ? -12 : (hovering ? -9 : 0))
         .animation(Motion.spring, value: hovering)
+        .animation(Motion.spring, value: isSelected)
         .onHover { isHovering in
             hovering = isHovering
             if isHovering { onHover() }
         }
     }
 
+    /// 选中：一圈极细高光边 + 柔和光晕，替换原先 3.5pt 粗描边
     private var selectedRing: some View {
+        ZStack {
+            shape.strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
+            shape.strokeBorder(accent.opacity(0.55), lineWidth: 1).blur(radius: 3)
+            shape.strokeBorder(accent.opacity(0.95), lineWidth: 1.5)
+        }
+        .opacity(isSelected ? 1 : 0)
+        .allowsHitTesting(false)
+        .animation(Motion.spring, value: isSelected)
+    }
+
+    /// 玻璃边缘高光：1px 内描边让卡片“立”起来
+    private var edgeLight: some View {
         shape
-            .strokeBorder(Color.accentColor, lineWidth: 3.5)
-            .shadow(color: Color.accentColor.opacity(0.55), radius: isSelected ? 8 : 0)
-            .opacity(isSelected ? 1 : 0)
+            .strokeBorder(
+                LinearGradient(colors: [.white.opacity(hovering ? 0.45 : 0.3), .white.opacity(0.06)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 0.75
+            )
             .allowsHitTesting(false)
-            .animation(Motion.spring, value: isSelected)
+            .animation(Motion.quick, value: hovering)
     }
 
     // MARK: - 头部
@@ -133,6 +153,7 @@ struct ClipCard: View {
                 .minimumScaleFactor(0.72)
                 Text(entry.subtitle)
                     .font(.system(size: 12))
+                    .monospacedDigit()
                     .lineLimit(1)
                     .opacity(0.92)
             }
@@ -145,8 +166,14 @@ struct ClipCard: View {
         .padding(.bottom, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            LinearGradient(colors: [accent.opacity(0.96), accent],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(
+                stops: [
+                    .init(color: accent.opacity(0.92), location: 0),
+                    .init(color: accent, location: 0.55),
+                    .init(color: accent.opacity(0.88), location: 1),
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
         )
         .overlay(alignment: .top) {
             // 顶部高光，增加玻璃质感
