@@ -12,3 +12,8 @@ build/
 
 # 系统
 .DS_Store
+
+# 本地敏感文件
+agent-token.txt
+.env
+*.log

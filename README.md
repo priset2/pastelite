@@ -2,6 +2,10 @@
 
 面向 macOS 的轻量剪贴板历史工具。原生 Swift / SwiftUI，无第三方依赖，安装包约 3 MB。
 
+> 形态参考 [Paste](https://pasteapp.io) 的底部卡片流：**剪贴板内容、系统配置、执行状态都是同一种卡片**，粘贴一张卡片等于执行它（例如粘贴「音量 40%」= 把音量调到 40%）。
+
+**现状**：v0.1 开发中，功能已可日常使用。构建只需 Command Line Tools（macOS 14+，Swift 5.9+ 工具链）。
+
 ## 特性（P1）
 
 - **底部卡片流面板**：⇧⌘V 呼出，横向浏览剪贴板历史，`⌘1–9` 快速选择，`回车` 粘贴，`空格` 预览，`⌘⌫` 删除，`Esc` 关闭。
@@ -29,6 +33,15 @@ scripts/test.sh             # 运行测试（swift-testing）
 ```
 
 首次粘贴到其它应用需在「系统设置 → 隐私与安全性 → 辅助功能」中允许 PasteLite。
+
+## 安装（本地构建）
+
+```bash
+git clone <this-repo> && cd pastelite
+scripts/build-app.sh --run      # 产出 build/PasteLite.app 并启动
+```
+
+应用是 `LSUIElement`（无 Dock 图标），启动后从菜单栏图标或 `⇧⌘V` 使用。
 
 ## 目录
 
