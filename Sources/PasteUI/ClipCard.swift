@@ -112,6 +112,12 @@ struct ClipCard: View {
             .clipShape(shape)
             .overlay(edgeLight)
             .overlay(selectedRing)
+            // 便签纸：一条半透明胶带从卡片顶边贴过来
+            .overlay(alignment: .top) {
+                if isNoteKind {
+                    tape.offset(y: -4)
+                }
+            }
         }
         // 接触阴影 + 环境阴影两层，比单层大阴影更有质感
         .shadow(color: .black.opacity(isSelected ? 0.10 : (hovering ? 0.08 : 0.05)), radius: 2, y: 1)
@@ -226,12 +232,6 @@ struct ClipCard: View {
                 .offset(y: 12)
                 .allowsHitTesting(false)
         }
-        // 便签纸：一条半透明胶带压住页头与纸面的接缝
-        .overlay(alignment: .bottom) {
-            if isNoteKind {
-                tape.offset(y: 6)
-            }
-        }
     }
 
     // MARK: - 正文
@@ -253,7 +253,6 @@ struct ClipCard: View {
                     }
                 }
                 .padding(14)
-                .overlay { photoCorners.padding(8) }
             }
             .frame(maxHeight: .infinity)
 
@@ -416,15 +415,15 @@ struct ClipCard: View {
     private var tape: some View {
         Rectangle()
             .fill(
-                LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.10)],
+                LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.09)],
                                startPoint: .top, endPoint: .bottom)
             )
             .overlay(alignment: .top) {
                 Rectangle().fill(.white.opacity(0.35)).frame(height: 0.6)
             }
             .mask(TornTapeShape())
-            .frame(width: 66, height: 15)
-            .rotationEffect(.degrees(-2.6))
+            .frame(width: 78, height: 16)
+            .rotationEffect(.degrees(-5))
             .shadow(color: .black.opacity(0.08), radius: 1.2, y: 0.8)
             .allowsHitTesting(false)
     }
@@ -435,37 +434,6 @@ struct ClipCard: View {
     }
 
     /// 相册角贴：四个小三角，把图片“卡”进相纸
-    private var photoCorners: some View {
-        GeometryReader { geo in
-            let size: CGFloat = 12
-            let color = Color.black.opacity(0.20)
-            ZStack {
-                cornerShape(color: color).frame(width: size, height: size)
-                    .position(x: size / 2, y: size / 2)
-                cornerShape(color: color).rotationEffect(.degrees(90))
-                    .frame(width: size, height: size)
-                    .position(x: geo.size.width - size / 2, y: size / 2)
-                cornerShape(color: color).rotationEffect(.degrees(-90))
-                    .frame(width: size, height: size)
-                    .position(x: size / 2, y: geo.size.height - size / 2)
-                cornerShape(color: color).rotationEffect(.degrees(180))
-                    .frame(width: size, height: size)
-                    .position(x: geo.size.width - size / 2, y: geo.size.height - size / 2)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    private func cornerShape(color: Color) -> some View {
-        Path { path in
-            path.move(to: CGPoint(x: 0, y: 0))
-            path.addLine(to: CGPoint(x: 16, y: 0))
-            path.addLine(to: CGPoint(x: 0, y: 16))
-            path.closeSubpath()
-        }
-        .fill(color)
-    }
-
     private var imageKey: String? {
         if case .clip(let item) = entry, item.kind == .image { return item.imageFileName }
         return nil
