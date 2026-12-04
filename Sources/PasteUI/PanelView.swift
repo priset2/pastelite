@@ -7,6 +7,9 @@ public struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
     @FocusState private var searchFocused: Bool
     @State private var appeared = false
+    @State private var isCreatingCategory = false
+    @State private var newCategoryName = ""
+    @FocusState private var newCategoryFocused: Bool
 
     public init(viewModel: PanelViewModel) {
         self.viewModel = viewModel
@@ -68,6 +71,8 @@ public struct PanelView: View {
                 aiEntryButton
                 Spacer(minLength: 0)
             }
+            categoryBar
+                .padding(.horizontal, 32)
             cards
             hints
         }
@@ -121,6 +126,91 @@ public struct PanelView: View {
 
     // MARK: - 卡片流
 
+    // MARK: - 分类条
+
+    private var categoryBar: some View {
+        HStack(spacing: 8) {
+            categoryChip(title: "剪贴板", hex: nil, symbol: "clock.arrow.circlepath",
+                         isSelected: viewModel.selectedCategoryID == nil) {
+                viewModel.selectCategory(nil)
+            }
+            ForEach(viewModel.categories) { category in
+                categoryChip(title: category.name, hex: category.colorHex, symbol: nil,
+                             isSelected: viewModel.selectedCategoryID == category.id) {
+                    viewModel.selectCategory(category.id)
+                }
+                .contextMenu {
+                    Button("删除分类", role: .destructive) { viewModel.deleteCategory(category) }
+                }
+            }
+
+            if isCreatingCategory {
+                TextField("新分类名称", text: $newCategoryName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .focused($newCategoryFocused)
+                    .onSubmit {
+                        if let created = viewModel.createCategory(named: newCategoryName) {
+                            viewModel.selectCategory(created.id)
+                        }
+                        newCategoryName = ""
+                        isCreatingCategory = false
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+                    .frame(width: 132)
+                    .onExitCommand {
+                        newCategoryName = ""
+                        isCreatingCategory = false
+                        searchFocused = true
+                    }
+            } else {
+                Button {
+                    isCreatingCategory = true
+                    newCategoryFocused = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 26, height: 26)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+                .help("新建分类")
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 30)
+    }
+
+    private func categoryChip(title: String, hex: String?, symbol: String?,
+                              isSelected: Bool, action: @escaping () -> Void) -> some View {
+        let color = hex.map { Palette.color(hex: $0) } ?? Color.secondary
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                } else {
+                    Circle().fill(color).frame(width: 8, height: 8)
+                }
+                Text(title).font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.72))
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(
+                Capsule().fill(isSelected ? (hex == nil ? Color.accentColor : color) : Color.clear)
+            )
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(isSelected ? 0 : 0.08), lineWidth: 1))
+            .liquidGlass(in: Capsule(), interactive: true,
+                         fallback: AnyShapeStyle(isSelected ? AnyShapeStyle(Color.clear) : AnyShapeStyle(Color.primary.opacity(0.05))))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var cards: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
@@ -144,6 +234,11 @@ public struct PanelView: View {
                             onDelete: { viewModel.delete(entry) },
                             onAskAI: { template in
                                 if case .clip(let item) = entry { viewModel.askAI(template, item: item) }
+                            },
+                            category: viewModel.category(for: entry),
+                            allCategories: viewModel.categories,
+                            onToggleCategory: { category in
+                                if case .clip(let item) = entry { viewModel.toggle(category, for: item) }
                             }
                         )
                         .id(entry.id)
@@ -187,6 +282,7 @@ public struct PanelView: View {
             hint("空格", "预览")
             hint("⌘⌫", "删除")
             hint("⌘1–9", "快速粘贴")
+            hint("⇧⌘1–9", "归类")
             hint("⌥⌘A", "AI 对话")
         }
     }

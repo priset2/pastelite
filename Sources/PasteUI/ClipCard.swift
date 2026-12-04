@@ -17,6 +17,10 @@ struct ClipCard: View {
     let onPin: () -> Void
     let onDelete: () -> Void
     var onAskAI: ((AIPromptTemplate) -> Void)? = nil
+    /// 所属分类（决定卡片配色）
+    var category: ClipCategory? = nil
+    var allCategories: [ClipCategory] = []
+    var onToggleCategory: ((ClipCategory) -> Void)? = nil
 
     @State private var hovering = false
     @State private var thumbnail: NSImage?
@@ -26,6 +30,7 @@ struct ClipCard: View {
     private let corner: CGFloat = 18
 
     private var accent: Color {
+        if let category { return Palette.color(hex: category.colorHex) }
         if entry.isAction { return Palette.action }
         if case .clip(let item) = entry { return Palette.color(for: item.kind) }
         return .accentColor
@@ -45,6 +50,21 @@ struct ClipCard: View {
                 Button("复制") { onCopy() }
             }
             Divider()
+            if case .clip(let item) = entry, !allCategories.isEmpty, let onToggleCategory {
+                Menu("分类") {
+                    ForEach(allCategories) { category in
+                        Button {
+                            onToggleCategory(category)
+                        } label: {
+                            if item.categoryList.contains(category.id) {
+                                Label(category.name, systemImage: "checkmark")
+                            } else {
+                                Text(category.name)
+                            }
+                        }
+                    }
+                }
+            }
             Button("预览") { onPreview() }
             if let onAskAI, case .clip(let item) = entry, !item.body.isEmpty {
                 Menu("用 AI 处理") {

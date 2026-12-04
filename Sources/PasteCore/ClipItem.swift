@@ -65,6 +65,9 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
     /// 置顶：不会被限额淘汰
     public var isPinned: Bool
 
+    /// 所属分类（可多选）。旧数据没有这个字段，解码为 nil
+    public var categoryIDs: [String]?
+
     public init(
         id: UUID = UUID(),
         createdAt: Date = Date(),
@@ -83,7 +86,8 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         contentDigest: String? = nil,
         sourceBundleID: String? = nil,
         sourceName: String? = nil,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        categoryIDs: [String]? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -103,7 +107,11 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         self.sourceBundleID = sourceBundleID
         self.sourceName = sourceName
         self.isPinned = isPinned
+        self.categoryIDs = categoryIDs
     }
+
+    /// 非可选访问入口
+    public var categoryList: [String] { categoryIDs ?? [] }
 
     /// 用于去重的内容指纹
     public var fingerprint: String {

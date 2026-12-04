@@ -20,6 +20,8 @@ public final class PanelController: NSObject, NSWindowDelegate {
     private var isHiding = false
 
     public var isVisible: Bool { panel.isVisible }
+    /// 显示前回调（用于补一次剪贴板读取）
+    public var onWillShow: (() -> Void)?
 
     public init(viewModel: PanelViewModel, pasteService: PasteService) {
         self.viewModel = viewModel
@@ -68,6 +70,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
     public func show() {
         guard !panel.isVisible else { return }
         previousApp = NSWorkspace.shared.frontmostApplication
+        onWillShow?()
         viewModel.prepare()
         layoutPanel()
 

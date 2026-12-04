@@ -73,6 +73,14 @@ public final class HistoryRepository: ObservableObject {
         onChange?()
     }
 
+    /// 设置某条内容的分类（多选）
+    public func setCategories(_ ids: [String], for itemID: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        items[index].categoryIDs = ids.isEmpty ? nil : ids
+        scheduleSave()
+        onChange?()
+    }
+
     public func remove(_ item: ClipItem) {
         items.removeAll { $0.id == item.id }
         if let name = item.imageFileName { imageStore.delete(fileName: name) }

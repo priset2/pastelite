@@ -12,9 +12,10 @@ public final class ClipboardWatcher {
     private let pasteboard = NSPasteboard.general
     private var lastChangeCount: Int
     private var timer: Timer?
+    private var activity: NSObjectProtocol?
     public let interval: TimeInterval
 
-    public init(interval: TimeInterval = 0.4) {
+    public init(interval: TimeInterval = 0.3) {
         self.interval = interval
         self.lastChangeCount = pasteboard.changeCount
     }
@@ -27,11 +28,23 @@ public final class ClipboardWatcher {
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        // 关掉 App Nap：无窗口的菜单栏应用在后台会被降频，轮询会明显变慢
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "监听剪贴板"
+        )
     }
 
     public func stop() {
         timer?.invalidate()
         timer = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+    }
+
+    /// 立刻检查一次（面板显示前调用，保证刚复制的内容已经在列表里）
+    public func captureNow() {
+        tick()
     }
 
     /// 程序自身写入剪贴板后调用，避免把自己粘贴出去的内容再次记录

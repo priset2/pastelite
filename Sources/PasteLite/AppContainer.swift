@@ -10,6 +10,7 @@ import PasteUI
 final class AppContainer {
     let settings: AppSettings
     let imageStore: ImageStore
+    let categoryStore: CategoryStore
     let historyStore: HistoryPersisting
     let actionStore: ActionCardPersisting
     let repository: HistoryRepository
@@ -28,6 +29,7 @@ final class AppContainer {
         let support = AppPaths.applicationSupport
         settings = AppSettings()
         imageStore = ImageStore(directory: AppPaths.images)
+        categoryStore = CategoryStore(directory: support)
         historyStore = JSONHistoryStore(directory: support)
         actionStore = JSONActionStore(directory: support)
         tombstoneStore = TombstoneStore(directory: support)
@@ -69,7 +71,8 @@ final class AppContainer {
 
     private(set) lazy var panelViewModel: PanelViewModel = {
         let viewModel = PanelViewModel(
-            repository: repository, settings: settings, registry: registry, pasteService: pasteService
+            repository: repository, settings: settings, registry: registry,
+            pasteService: pasteService, categoryStore: categoryStore
         )
         viewModel.onOpenAIChat = { [weak self] in self?.aiChatController.show() }
         viewModel.onAskAI = { [weak self] template, content in
@@ -77,9 +80,11 @@ final class AppContainer {
         }
         return viewModel
     }()
-    private(set) lazy var panelController: PanelController = PanelController(
-        viewModel: panelViewModel, pasteService: pasteService
-    )
+    private(set) lazy var panelController: PanelController = {
+        let controller = PanelController(viewModel: panelViewModel, pasteService: pasteService)
+        controller.onWillShow = { [watcher] in watcher.captureNow() }
+        return controller
+    }()
 
     // MARK: - AI
 

@@ -24,9 +24,14 @@ public final class PanelViewModel: ObservableObject {
     @Published public private(set) var states: [String: ActionValue] = [:]
     /// 破坏性动作的待确认状态（需要再按一次回车）
     @Published public private(set) var pendingDestructiveID: String?
+    /// 分类（类似 Paste 的剪贴板/服务器/个人信息/提示词）
+    @Published public private(set) var categories: [ClipCategory] = []
+    /// 当前筛选的分类；nil = 全部
+    @Published public var selectedCategoryID: String?
     @Published public var notice: String?
     @Published public private(set) var isExecuting = false
 
+    private let categoryStore: CategoryStore
     public let repository: HistoryRepository
     public let settings: AppSettings
     public let registry: ModuleRegistry
@@ -43,11 +48,22 @@ public final class PanelViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var noticeTask: Task<Void, Never>?
 
-    public init(repository: HistoryRepository, settings: AppSettings, registry: ModuleRegistry, pasteService: PasteService) {
+    public init(repository: HistoryRepository, settings: AppSettings, registry: ModuleRegistry,
+                pasteService: PasteService, categoryStore: CategoryStore) {
+        self.categoryStore = categoryStore
+        self.categories = categoryStore.load()
         self.repository = repository
         self.settings = settings
         self.registry = registry
         self.pasteService = pasteService
+
+        // 仓库变化要驱动面板刷新（新复制的内容立即出现在列表里）
+        repository.objectWillChange
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.objectWillChange.send()
+            }
+            .store(in: &cancellables)
 
         repository.$items
             .combineLatest(repository.$actionCards)
@@ -74,15 +90,24 @@ public final class PanelViewModel: ObservableObject {
             return .actionCard(card, def)
         }
         let history = (clips + actions).sorted { a, b in
-            (a.isPinned ? 1 : 0, b.createdAt ?? .distantPast) > (b.isPinned ? 1 : 0, a.createdAt ?? .distantPast)
+            if a.isPinned != b.isPinned { return a.isPinned }
+            return (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
         }
-        return templates + history
+        // 内容卡片在前（最新在上），动作模板殿后
+        return history + templates
     }
 
     public var filteredEntries: [CardEntry] {
+        var base = allEntries
+        if let selectedCategoryID {
+            base = base.filter { entry in
+                guard case .clip(let item) = entry else { return false }
+                return item.categoryList.contains(selectedCategoryID)
+            }
+        }
         let keyword = query.trimmingCharacters(in: .whitespaces)
-        guard !keyword.isEmpty else { return allEntries }
-        return allEntries.filter { $0.searchableText.localizedCaseInsensitiveContains(keyword) }
+        guard !keyword.isEmpty else { return base }
+        return base.filter { $0.searchableText.localizedCaseInsensitiveContains(keyword) }
     }
 
     public var selectedEntry: CardEntry? {
@@ -216,6 +241,73 @@ public final class PanelViewModel: ObservableObject {
     public func copy(_ item: ClipItem) {
         pasteService.write(item, plainText: false)
         showNotice("已复制")
+    }
+
+    // MARK: - 分类
+
+    public func category(for entry: CardEntry) -> ClipCategory? {
+        guard case .clip(let item) = entry else { return nil }
+        return category(for: item)
+    }
+
+    public func category(for item: ClipItem) -> ClipCategory? {
+        item.categoryList.first.flatMap { id in categories.first { $0.id == id } }
+    }
+
+    public func categoryCount(_ category: ClipCategory) -> Int {
+        repository.items.filter { $0.categoryList.contains(category.id) }.count
+    }
+
+    @discardableResult
+    public func createCategory(named rawName: String) -> ClipCategory? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        if let existing = categories.first(where: { $0.name == name }) { return existing }
+        let category = ClipCategory(name: name, colorHex: ClipCategory.colorHex(for: categories.count))
+        categories.append(category)
+        categoryStore.save(categories)
+        return category
+    }
+
+    public func deleteCategory(_ category: ClipCategory) {
+        categories.removeAll { $0.id == category.id }
+        categoryStore.save(categories)
+        if selectedCategoryID == category.id { selectedCategoryID = nil }
+        for item in repository.items where item.categoryList.contains(category.id) {
+            repository.setCategories(item.categoryList.filter { $0 != category.id }, for: item.id)
+        }
+    }
+
+    public func toggle(_ category: ClipCategory, for item: ClipItem) {
+        var ids = item.categoryList
+        if let index = ids.firstIndex(of: category.id) {
+            ids.remove(at: index)
+        } else {
+            ids.append(category.id)
+        }
+        repository.setCategories(ids, for: item.id)
+    }
+
+    /// 把当前选中的内容卡片加入 / 移出第 N 个分类（⇧⌘1–9）
+    public func assignCategory(index: Int) {
+        guard categories.indices.contains(index) else { return }
+        guard case .clip(let item)? = selectedEntry else {
+            showNotice("请先选中一张内容卡片")
+            return
+        }
+        let category = categories[index]
+        let wasMember = item.categoryList.contains(category.id)
+        toggle(category, for: item)
+        showNotice(wasMember ? "已移出「\(category.name)」" : "已加入「\(category.name)」")
+    }
+
+    public func selectCategory(_ id: String?) {
+        withAnimation(Motion.quick) {
+            selectedCategoryID = id
+            query = ""
+            selection = filteredEntries.first?.id
+            previewEntry = nil
+        }
     }
 
     // MARK: - 预览
@@ -367,8 +459,12 @@ public final class PanelViewModel: ObservableObject {
             return true
         default:
             if command, let index = Self.digitKeyCodes.firstIndex(of: event.keyCode) {
-                let list = filteredEntries
-                if index < list.count { activate(list[index]) }
+                if flags.contains(.shift) {
+                    assignCategory(index: index)
+                } else {
+                    let list = filteredEntries
+                    if index < list.count { activate(list[index]) }
+                }
                 return true
             }
             return false

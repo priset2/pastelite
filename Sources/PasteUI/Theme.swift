@@ -17,6 +17,12 @@ enum Palette {
         }
     }
 
+    /// 分类色
+    static func color(hex: String) -> Color {
+        guard let c = ColorHex.parse(hex) else { return .accentColor }
+        return Color(red: c.red, green: c.green, blue: c.blue)
+    }
+
     /// 动作卡片（配置 / 状态）统一色
     static let action = Color(red: 0.18, green: 0.66, blue: 0.58)
 

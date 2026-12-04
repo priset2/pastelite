@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Combine
 import SwiftUI
 import PasteCore
 import PasteInfra
@@ -9,6 +10,7 @@ import PasteInfra
 public final class HomeViewModel: ObservableObject {
     @Published public var accessibilityGranted = AccessibilityPermission.isGranted
     private var activationObserver: NSObjectProtocol?
+    private var cancellables = Set<AnyCancellable>()
 
     public let settings: AppSettings
     public let repository: HistoryRepository
@@ -24,6 +26,9 @@ public final class HomeViewModel: ObservableObject {
         self.repository = repository
         self.registry = registry
         self.sync = sync
+        repository.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in

@@ -141,3 +141,10 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 ## 屏幕定位（`ScreenTargeting`）
 
 `PasteInfo` 层不需要感知屏幕；`PasteUI/ScreenTargeting.swift` 提供 `screen(preferredName:)`、`center(_:preferredName:)`、`bottomCenter(...)`。所有窗口（面板、AI、设置、主界面）都从这里取 rect，`AppSettings.preferredScreenName` 为空时跟随鼠标。
+
+## 卡片分类
+
+- `PasteCore/ClipCategory.swift`：分类模型 + 色板；`ClipItem.categoryIDs` 为可选多选字段，旧历史解码后为空。
+- `PasteInfra/CategoryStore.swift`：`categories.json` 读写；`HistoryRepository.setCategories` 负责改归属并去抖落盘。
+- `PasteUI/PanelViewModel`：`categories`、`selectedCategoryID`、`filteredEntries` 过滤、`toggle/create/deleteCategory`、`assignCategory(index:)`。
+- `PasteUI/PanelView`：`categoryBar` 胶囊条；`ClipCard` 用分类色作为卡片头部主色，右键「分类」多选。

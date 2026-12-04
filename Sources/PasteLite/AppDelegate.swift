@@ -56,6 +56,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             container.aiChatController.show()
         case "panel":
             container.panelController.show()
+        case "filter":
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let id = items?.first { $0.name == "id" }?.value
+            container.panelController.show()
+            container.panelViewModel.selectCategory(id?.isEmpty == true ? nil : id)
+        case "assign":
+            let index = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "index" }?.value.flatMap(Int.init) ?? 0
+            container.panelController.show()
+            container.panelViewModel.assignCategory(index: index)
         case "authorize":
             container.settingsViewModel.reauthorizeAccessibility()
         case "settings":
