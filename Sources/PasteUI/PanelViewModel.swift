@@ -43,6 +43,8 @@ public final class PanelViewModel: ObservableObject {
     public var onClose: (() -> Void)?
     /// 粘贴内容卡片：(条目, 是否纯文本)
     public var onPaste: ((ClipItem, Bool) -> Void)?
+    /// 打开独立的粘贴队列浮窗
+    public var onOpenStack: (() -> Void)?
     public var onError: ((Error) -> Void)?
     /// 打开 AI 对话 / 用模板处理某张卡片（由 AppContainer 注入）
     public var onOpenAIChat: (() -> Void)?
@@ -326,6 +328,10 @@ public final class PanelViewModel: ObservableObject {
     public func removeFromStack(_ item: ClipItem) {
         stackStore.remove(item.id)
         showNotice("已移出粘贴栈")
+    }
+
+    public func openStackWindow() {
+        onOpenStack?()
     }
 
     public func clearStack() {

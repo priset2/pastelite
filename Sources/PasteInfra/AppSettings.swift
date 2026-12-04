@@ -19,6 +19,12 @@ public struct Hotkey: Codable, Hashable, Sendable {
         modifiers: UInt32(cmdKey | shiftKey)
     )
 
+    /// 粘贴队列浮窗：固定 ⇧⌘C
+    public static let stack = Hotkey(
+        keyCode: UInt32(kVK_ANSI_C),
+        modifiers: UInt32(cmdKey | shiftKey)
+    )
+
     /// AI 对话默认 ⌥⌘A
     public static let defaultAI = Hotkey(
         keyCode: UInt32(kVK_ANSI_A),

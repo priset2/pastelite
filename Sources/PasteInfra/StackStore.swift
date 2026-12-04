@@ -28,6 +28,22 @@ public final class StackStore: ObservableObject {
         persist()
     }
 
+    /// 调整顺序（拖拽 / 上移下移），落盘后立即生效
+    public func move(from: Int, to: Int) {
+        guard stack.move(from: from, to: to) else { return }
+        persist()
+    }
+
+    public func move(_ clipID: UUID, before targetID: UUID?) {
+        guard stack.move(clipID, before: targetID) else { return }
+        persist()
+    }
+
+    public func move(_ clipID: UUID, by offset: Int) {
+        guard stack.move(clipID, by: offset) else { return }
+        persist()
+    }
+
     public func clear() {
         guard !stack.isEmpty else { return }
         stack.clear()
@@ -44,6 +60,12 @@ public final class StackStore: ObservableObject {
     /// 粘贴失败时把刚弹出的卡片放回队首
     public func restore(_ clipID: UUID) {
         stack.restoreFirst(clipID)
+        persist()
+    }
+
+    /// 粘贴失败时按原位置放回
+    public func restore(_ clipID: UUID, at index: Int) {
+        stack.restore(clipID, at: index)
         persist()
     }
 

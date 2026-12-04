@@ -72,6 +72,63 @@ import Testing
         #expect(stack.position(of: id(3)) == 2)
     }
 
+    @Test("拖动调整顺序：移到另一个下标") func moveToIndex() {
+        var stack = PasteStack()
+        stack.push(id(1))
+        stack.push(id(2))
+        stack.push(id(3))
+        let moved = stack.move(from: 2, to: 0)
+        #expect(moved)
+        #expect(stack.entries.map(\.clipID) == [id(3), id(1), id(2)])
+        #expect(stack.position(of: id(3)) == 1)
+        // 原地不动 / 越界都不改
+        let same = stack.move(from: 1, to: 1)
+        let outOfRange = stack.move(from: 9, to: 0)
+        #expect(!same)
+        #expect(!outOfRange)
+        #expect(stack.entries.map(\.clipID) == [id(3), id(1), id(2)])
+    }
+
+    @Test("拖到某张卡之前，或拖到队尾") func moveBefore() {
+        var stack = PasteStack()
+        stack.push(id(1))
+        stack.push(id(2))
+        stack.push(id(3))
+        let toFront = stack.move(id(3), before: id(1))
+        #expect(toFront)
+        #expect(stack.entries.map(\.clipID) == [id(3), id(1), id(2)])
+        let toEnd = stack.move(id(3), before: nil)
+        #expect(toEnd)
+        #expect(stack.entries.map(\.clipID) == [id(1), id(2), id(3)])
+        // 拖到自己身上不生效
+        let toSelf = stack.move(id(2), before: id(2))
+        #expect(!toSelf)
+    }
+
+    @Test("上移 / 下移到边界时不动") func moveByOffset() {
+        var stack = PasteStack()
+        stack.push(id(1))
+        stack.push(id(2))
+        let up = stack.move(id(2), by: -1)
+        #expect(up)
+        #expect(stack.entries.map(\.clipID) == [id(2), id(1)])
+        let pastTop = stack.move(id(2), by: -1)
+        let pastBottom = stack.move(id(1), by: 1)
+        #expect(!pastTop)
+        #expect(!pastBottom)
+        #expect(stack.entries.map(\.clipID) == [id(2), id(1)])
+    }
+
+    @Test("粘贴失败按原位置还原，而不是一律放回队首") func restoreAtPosition() {
+        var stack = PasteStack()
+        stack.push(id(1))
+        stack.push(id(2))
+        stack.push(id(3))
+        _ = stack.remove(id(2))
+        stack.restore(id(2), at: 1)
+        #expect(stack.entries.map(\.clipID) == [id(1), id(2), id(3)])
+    }
+
     @Test("JSON 往返保留顺序与时间") func codable() throws {
         var stack = PasteStack()
         let date = Date(timeIntervalSince1970: 1_700_000_000)

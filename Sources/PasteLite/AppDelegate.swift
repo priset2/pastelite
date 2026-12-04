@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.registerAIHotkey(hotkey) ?? false
         }
         registerAIHotkey(container.settings.aiHotkey)
+        registerStackHotkey()
 
         container.watcher.onCapture = { [weak self] payload, bundleID, name in
             self?.capture(payload, bundleID: bundleID, name: name)
@@ -78,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             container.panelViewModel.assignCategory(index: index)
         case "authorize":
             container.settingsViewModel.reauthorizeAccessibility()
+        case "stack":
+            container.stackWindow.show()
         case "stats":
             container.statsWindow.show()
         case "settings":
@@ -112,6 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func registerHotkey(_ hotkey: Hotkey) -> Bool {
         container.hotkeyManager.register(hotkey) { [weak self] in
             self?.container.panelController.toggle()
+        }
+    }
+
+    /// 粘贴队列：固定 ⇧⌘C，不跟设置联动
+    private func registerStackHotkey() {
+        container.hotkeyManager.register(.stack, id: HotkeyManager.ID.stack) { [weak self] in
+            self?.container.stackWindow.toggle()
         }
     }
 
@@ -158,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "统计…", action: #selector(openStats), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "显示面板  \(container.settings.hotkey.displayString)", action: #selector(togglePanel), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "粘贴栈…", action: #selector(showStack), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "粘贴队列  \(Hotkey.stack.displayString)", action: #selector(showStack), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "AI 对话  \(container.settings.aiHotkey.displayString)", action: #selector(showAI), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "清空历史记录", action: #selector(clearHistory), keyEquivalent: ""))
@@ -176,8 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showStack() {
-        container.panelController.show()
-        container.panelViewModel.select(.stack)
+        container.stackWindow.show()
     }
 
     @objc private func togglePanel() {

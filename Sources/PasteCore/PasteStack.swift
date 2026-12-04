@@ -71,6 +71,44 @@ public struct PasteStack: Equatable, Codable, Sendable {
         entries.removeAll()
     }
 
+    /// 调整顺序：把第 from 个位置移到 to（移除后的最终下标）。
+    /// 越界或原地不动返回 false，方便调用方决定要不要落盘。
+    @discardableResult
+    public mutating func move(from: Int, to: Int) -> Bool {
+        guard entries.indices.contains(from) else { return false }
+        let destination = min(max(0, to), entries.count - 1)
+        guard destination != from else { return false }
+        let entry = entries.remove(at: from)
+        entries.insert(entry, at: destination)
+        return true
+    }
+
+    /// 拖拽时用：把某张卡移到另一张卡之前（target 为 nil 表示移到队尾）
+    @discardableResult
+    public mutating func move(_ clipID: UUID, before targetID: UUID?) -> Bool {
+        guard let from = entries.firstIndex(where: { $0.clipID == clipID }) else { return false }
+        if targetID == clipID { return false }
+        let anchor = targetID.flatMap { id in entries.firstIndex(where: { $0.clipID == id }) }
+        var destination = anchor ?? entries.count
+        if destination > from { destination -= 1 }
+        return move(from: from, to: destination)
+    }
+
+    /// 键盘 / 按钮微调：offset 为 -1 上移、+1 下移
+    @discardableResult
+    public mutating func move(_ clipID: UUID, by offset: Int) -> Bool {
+        guard let from = entries.firstIndex(where: { $0.clipID == clipID }) else { return false }
+        return move(from: from, to: from + offset)
+    }
+
+    /// 按原位置放回（粘贴失败还原），已存在则忽略
+    public mutating func restore(_ clipID: UUID, at index: Int) {
+        guard !contains(clipID) else { return }
+        let position = min(max(0, index), entries.count)
+        entries.insert(StackEntry(clipID: clipID), at: position)
+        if entries.count > capacity { entries.removeLast(entries.count - capacity) }
+    }
+
     /// 取出队首（下一张要粘贴的）并出栈
     @discardableResult
     public mutating func popFirst() -> UUID? {

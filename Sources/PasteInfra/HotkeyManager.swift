@@ -9,10 +9,11 @@ public final class HotkeyManager {
         let chars: [UInt8] = [0x50, 0x4C, 0x54, 0x58]
         return OSType(chars[0]) << 24 | OSType(chars[1]) << 16 | OSType(chars[2]) << 8 | OSType(chars[3])
     }()
-    /// 面板与 AI 对话各占一个 ID
+    /// 面板、AI 对话、粘贴队列各占一个 ID
     public enum ID {
         public static let panel = UInt32(1)
         public static let ai = UInt32(2)
+        public static let stack = UInt32(3)
     }
 
     private var handlerRef: EventHandlerRef?

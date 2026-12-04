@@ -141,6 +141,7 @@ final class AppContainer {
             pasteService: pasteService, categoryStore: categoryStore, stackStore: stackStore
         )
         viewModel.onOpenAIChat = { [weak self] in self?.aiChatController.show() }
+        viewModel.onOpenStack = { [weak self] in self?.stackWindow.show() }
         viewModel.onAskAI = { [weak self] template, content in
             self?.aiChatController.show(template: template, content: content)
         }
@@ -150,6 +151,16 @@ final class AppContainer {
         let controller = PanelController(viewModel: panelViewModel, pasteService: pasteService, ruleStore: ruleStore)
         controller.onWillShow = { [watcher] in watcher.captureNow() }
         return controller
+    }()
+
+    // MARK: - 粘贴队列
+
+    private(set) lazy var stackWindowViewModel = StackWindowViewModel(
+        repository: repository, stackStore: stackStore
+    )
+    private(set) lazy var stackWindow: StackWindowController = {
+        StackWindowController(viewModel: stackWindowViewModel, pasteService: pasteService,
+                              ruleStore: ruleStore, settings: settings)
     }()
 
     // MARK: - AI

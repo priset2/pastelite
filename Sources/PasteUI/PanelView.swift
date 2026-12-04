@@ -131,8 +131,7 @@ public struct PanelView: View {
     /// 粘贴栈入口：与搜索栏同高，只在栈非空时出现
     private var stackPill: some View {
         Button {
-            viewModel.select(.stack)
-            searchFocused = true
+            viewModel.openStackWindow()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up.fill")
@@ -149,7 +148,7 @@ public struct PanelView: View {
             .overlay(Capsule().strokeBorder(Palette.stack.opacity(0.32), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .help("粘贴栈：⌘↩ 粘贴下一张")
+        .help("粘贴队列 ⇧⌘C：点击粘贴、拖动排序")
         .contextMenu {
             Button("粘贴下一张") { viewModel.pasteNextFromStack() }
             Divider()
@@ -239,10 +238,10 @@ public struct PanelView: View {
                 }
 
                 if viewModel.stackCount > 0 {
-                    chip(title: "粘贴栈 \(viewModel.stackCount)", color: Palette.stack,
+                    chip(title: "队列 \(viewModel.stackCount)", color: Palette.stack,
                          symbol: "square.stack.3d.up.fill",
-                         isSelected: viewModel.filter == .stack) {
-                        viewModel.select(.stack)
+                         isSelected: false) {
+                        viewModel.openStackWindow()
                     }
                     .contextMenu {
                         Button("粘贴下一张") { viewModel.pasteNextFromStack() }

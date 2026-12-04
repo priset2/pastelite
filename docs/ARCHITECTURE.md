@@ -154,8 +154,19 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - `PasteCore/PasteStack.swift`：纯数据结构，先进先出，容量 20；只存 `clipID` + `addedAt`，不复制卡片内容，避免双份数据和同步冲突。
 - `PasteInfra/StackStore.swift`：`stack.json` 持久化，`push/popNext/restore/prune/clear`；损坏文件由 `JSONFileStore` 自动备份。
 - `PanelViewModel`：`stackItems` 按栈顺序从仓库解析（历史里删掉的自动跳过），`filter == .stack` 复用同一套筛选/搜索；`pendingStackRestoreID` 配合 `PanelController` 在粘贴失败时把队首放回去。
-- 入口：⌘S / ⌘⇧S、卡片右键、分类条「粘贴栈」、面板右上角胶囊、菜单栏「粘贴栈…」、`pastelite://filter?stack=1`。
+- 入口：⌘S / ⌘⇧S、卡片右键、分类条「队列」胶囊、面板右上角胶囊、菜单栏「粘贴队列」、⇧⌘C、`pastelite://stack`。
 - 边界：栈是本机队列，不参与 iCloud 同步；卡片被删除时同步清理栈里的引用。
+
+### 队列浮窗（`StackWindowController` / `StackWindowView`）
+
+队列是独立的一块，不占用面板的筛选位。
+
+- 窗口：无边框 `NSPanel` + `.nonactivatingPanel`，`hidesOnDeactivate = false`。呼出时不激活 App，焦点留在目标应用；`NSWorkspace.didActivateApplicationNotification` 记录「用户最后一次真正在用的 App」作为粘贴目标，粘完由 `PasteService` 把焦点还回去。
+- 快捷键：⇧⌘C 固定（`Hotkey.stack` + `HotkeyManager.ID.stack`），菜单栏与 URL scheme 也是同一入口。
+- 布局：312pt 宽，标题 / 关闭 / 排序按钮一行，下面是编号队列；空态 78pt，超过 7 行滚动，窗口高度随行数变化（保持顶边不动）。
+- 交互：点行＝立刻粘贴并出队；拖动行＝按跨越的行数重排（`DragGesture`，拖动时整行跟手）；右上角 ↑↓ 进入排序模式，行内出现上移 / 下移 / 移出；右键菜单同样有这三项与「立即粘贴」。
+- 两个容易踩的坑：① 窗口的 `isMovableByWindowBackground` 必须关掉，否则整窗拖动会吞掉行拖拽，改由标题栏里的 `WindowDragArea` 调 `performDrag`；② 7 行以内不要用 `ScrollView`，它会把手势当滚动抢走，超过 7 行才套滚动。
+- 失败还原：出队时记下原下标，粘贴失败按原位置 `restore`，不会把卡片一律扔回队首。
 
 ## 自动化规则
 

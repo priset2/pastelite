@@ -67,7 +67,19 @@ import Testing
         #expect(StackStore(directory: dir).stack.isEmpty)
     }
 
-    @Test("损坏的栈文件不会让应用起不来") func corruptFile() throws {
+    @Test("调整顺序落盘") func movePersists() {
+        let dir = tempDirectory()
+        let store = StackStore(directory: dir)
+        store.push(uuid(1))
+        store.push(uuid(2))
+        store.push(uuid(3))
+        store.move(uuid(3), before: uuid(1))
+        #expect(StackStore(directory: dir).stack.entries.map(\.clipID) == [uuid(3), uuid(1), uuid(2)])
+        store.move(uuid(3), by: 1)
+        #expect(StackStore(directory: dir).stack.entries.map(\.clipID) == [uuid(1), uuid(3), uuid(2)])
+    }
+
+    @Test("严重损坏的栈文件不会让应用起不来") func corruptFile() throws {
         let dir = tempDirectory()
         try Data("not json".utf8).write(to: dir.appendingPathComponent("stack.json"))
         let store = StackStore(directory: dir)

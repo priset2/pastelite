@@ -194,6 +194,15 @@ private struct HotkeyTab: View {
             Section {
                 hotkeyRow("呼出 / 隐藏面板", hotkey: settings.hotkey, target: .panel)
                 hotkeyRow("AI 对话", hotkey: settings.aiHotkey, target: .ai)
+                HStack {
+                    Text("粘贴队列")
+                    Spacer()
+                    Text(Hotkey.stack.displayString)
+                        .font(.system(.body, design: .monospaced))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                    Text("固定").font(.caption).foregroundStyle(.tertiary)
+                }
                 if let error = viewModel.errorMessage {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
@@ -209,6 +218,8 @@ private struct HotkeyTab: View {
                 keyRow("空格", "预览（动作卡片可在此调整参数）")
                 keyRow("⌘⌫", "删除当前卡片")
                 keyRow("⌘ 1–9", "直接粘贴第 N 张卡片")
+                keyRow("⌘S / ⌘⇧S", "加入 / 移出粘贴队列")
+                keyRow("⌘↩", "粘贴队列的下一张")
                 keyRow("Esc", "关闭面板")
             }
         }
