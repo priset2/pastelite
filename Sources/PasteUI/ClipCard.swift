@@ -53,7 +53,7 @@ struct ClipCard: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onActivate() }
             .overlay(alignment: .bottom) {
-                if hovering, !entry.isAction {
+                if hovering, isSelected, !entry.isAction {
                     pastePill
                         .padding(.bottom, 38)
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
@@ -112,6 +112,13 @@ struct ClipCard: View {
 
     private var card: some View {
         ZStack {
+            // 抬起的投影单独一层：模糊半径固定，只动透明度，避免逐帧重算高斯模糊
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(Color.black)
+                .shadow(color: .black.opacity(0.26), radius: 20, y: 12)
+                .opacity(isSelected ? 1 : 0)
+                .allowsHitTesting(false)
+
             PaperUnderlay(corner: corner, index: index)
 
             VStack(spacing: 0) {
@@ -131,13 +138,14 @@ struct ClipCard: View {
                 }
             }
         }
-        // 接触阴影 + 环境阴影两层，比单层大阴影更有质感
-        .shadow(color: .black.opacity(isSelected ? 0.10 : (hovering ? 0.08 : 0.05)), radius: 2, y: 1)
-        .shadow(color: .black.opacity(isSelected ? 0.26 : (hovering ? 0.16 : 0.08)),
-                radius: isSelected ? 22 : (hovering ? 16 : 8), y: isSelected ? 12 : (hovering ? 9 : 5))
-        .scaleEffect(isSelected ? 1.035 : (hovering ? 1.02 : 1))
-        .offset(y: isSelected ? -12 : (hovering ? -9 : 0))
-        .animation(Motion.spring, value: hovering)
+        // 把整张卡先合成一层，缩放动画只重采样一次，不再逐帧重画纸纹与文字
+        .compositingGroup()
+        // 静态接触阴影 + 静态环境阴影；选中阴影由上面那层淡入
+        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 5)
+        .scaleEffect(isSelected ? 1.03 : 1)
+        .offset(y: isSelected ? -12 : 0)
+        // 悬停本身会选中，抬卡只跟随 isSelected，避免两个动画同时改同一批属性
         .animation(Motion.spring, value: isSelected)
         .onHover { isHovering in
             hovering = isHovering

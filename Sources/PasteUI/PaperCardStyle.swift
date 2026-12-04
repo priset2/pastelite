@@ -45,8 +45,12 @@ enum PaperStyle {
 @MainActor
 enum PaperTexture {
     static let grain: NSImage = makeGrain()
+    static let noteLight: NSImage = makeGrain(dots: true, dark: false)
+    static let noteDark: NSImage = makeGrain(dots: true, dark: true)
 
-    private static func makeGrain(size: Int = 128) -> NSImage {
+    static func note(dark: Bool) -> NSImage { dark ? noteDark : noteLight }
+
+    private static func makeGrain(size: Int = 128, dots: Bool = false, dark: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size))
         image.lockFocus()
         defer { image.unlockFocus() }
@@ -74,6 +78,19 @@ enum PaperTexture {
             let y = random() * CGFloat(size)
             let x = random() * CGFloat(size)
             NSRect(x: x, y: y, width: 4 + random() * 22, height: 0.6).fill()
+        }
+        // 便签点阵：直接烘进纹理，省掉每张卡一次 Canvas 绘制
+        if dots {
+            NSColor(white: dark ? 1 : 0, alpha: dark ? 0.16 : 0.16).setFill()
+            var y: CGFloat = 10
+            while y < CGFloat(size) {
+                var x: CGFloat = 10
+                while x < CGFloat(size) {
+                    NSRect(x: x, y: y, width: 1.2, height: 1.2).fill()
+                    x += 16
+                }
+                y += 16
+            }
         }
         return image
     }
@@ -112,29 +129,10 @@ struct PaperSurface: View {
         let dark = colorScheme == .dark
         ZStack {
             PaperStyle.base(for: kind, dark: dark)
-            Image(nsImage: PaperTexture.grain)
+            Image(nsImage: isNotePaper ? PaperTexture.note(dark: dark) : PaperTexture.grain)
                 .resizable(resizingMode: .tile)
                 .opacity(dark ? 0.28 : 0.34)
                 .blendMode(dark ? .softLight : .multiply)
-
-            // 便签纸的浅点阵，像方格本；相纸、文件夹不加
-            if isNotePaper {
-                Canvas { context, size in
-                    let step: CGFloat = 16
-                    let color = dark ? Color.white.opacity(0.055) : Color.black.opacity(0.055)
-                    var y: CGFloat = 10
-                    while y < size.height {
-                        var x: CGFloat = 10
-                        while x < size.width {
-                            context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.2, height: 1.2)),
-                                         with: .color(color))
-                            x += step
-                        }
-                        y += step
-                    }
-                }
-                .allowsHitTesting(false)
-            }
             // 纸张边缘的细微暗角，让平面有一点点弧度
             LinearGradient(colors: [.white.opacity(dark ? 0.03 : 0.18), .clear],
                            startPoint: .topLeading, endPoint: .center)

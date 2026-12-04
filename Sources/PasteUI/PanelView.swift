@@ -3,10 +3,22 @@ import PasteCore
 import PasteInfra
 
 /// 底部浮层面板：搜索栏 + 横向卡片流 + 底部提示
+/// 滚动几何用引用类型存：滚动过程中每帧都变，不能进 @State 触发整块重绘
+private final class ScrollMetrics {
+    var offset: CGFloat = 0
+    var width: CGFloat = 1200
+}
+
+private struct ScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 public struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
     @FocusState private var searchFocused: Bool
     @State private var appeared = false
+    @State private var metrics = ScrollMetrics()
     private var progress: Double { viewModel.presenceProgress }
     @Namespace private var chipNamespace
     @State private var isCreatingCategory = false
@@ -348,7 +360,7 @@ public struct PanelView: View {
                             state: viewModel.state(for: entry),
                             index: index,
                             isSelected: viewModel.selection == entry.id,
-                            onHover: { viewModel.select(entry.id) },
+                            onHover: { viewModel.hoverSelect(entry.id) },
                             onSelect: { viewModel.select(entry.id) },
                             onActivate: { viewModel.activate(entry) },
                             onPreview: { viewModel.select(entry.id); viewModel.openPreview() },
@@ -384,12 +396,43 @@ public struct PanelView: View {
                 }
                 .padding(.horizontal, 32)
                 .padding(.top, 14)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .preference(key: ScrollOffsetKey.self,
+                                        value: geo.frame(in: .named("panelScroll")).minX)
+                    }
+                )
                 .animation(Motion.spring, value: viewModel.filteredEntries.map(\.id))
             }
+            .coordinateSpace(name: "panelScroll")
             .background(ScrollOriginReset(token: viewModel.displayToken))
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { metrics.width = geo.size.width }
+                        .onChange(of: geo.size.width) { _, width in metrics.width = width }
+                }
+            )
+            .onPreferenceChange(ScrollOffsetKey.self) { offset in
+                metrics.offset = -offset
+            }
+            .onContinuousHover { phase in
+                if case .active = phase { viewModel.allowHoverSelection() }
+            }
             .onChange(of: viewModel.selection) { _, id in
                 guard let id, !viewModel.isOpening else { return }
-                withAnimation(Motion.spring) { proxy.scrollTo(id, anchor: .center) }
+                // 悬停扫过卡片时不要一路滚：鼠标只可能停在已经可见的卡上
+                guard !viewModel.selectionFollowsHover else { return }
+                let entries = viewModel.filteredEntries
+                guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+                // 卡片已完整落在窗口内就不滚，避免每按一次方向键整条都平移
+                let centerX = 32 + CGFloat(index) * 222 + 100
+                let left = metrics.offset
+                let right = metrics.offset + metrics.width
+                let margin: CGFloat = 150
+                if centerX > left + margin && centerX < right - margin { return }
+                withAnimation(Motion.quick) { proxy.scrollTo(id, anchor: .center) }
             }
         }
     }

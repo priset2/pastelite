@@ -248,7 +248,28 @@ public final class PanelViewModel: ObservableObject {
 
     // MARK: - 选择
 
+    /// 最近一次选中是否来自鼠标悬停；悬停不触发滚动动画
+    public private(set) var selectionFollowsHover = false
+
+    /// 键盘导航期间先关掉悬停选中，等鼠标真正移动再恢复：
+    /// 否则卡片滑到静止的指针下面会反过来改选中，来回打架
+    public private(set) var hoverSelectionSuppressed = false
+
+    public func allowHoverSelection() {
+        hoverSelectionSuppressed = false
+    }
+
+    /// 鼠标扫过卡片：只改选中，不驱动滚动
+    public func hoverSelect(_ id: String) {
+        guard !hoverSelectionSuppressed else { return }
+        selectionFollowsHover = true
+        guard selection != id else { return }
+        selection = id
+        pendingDestructiveID = nil
+    }
+
     public func select(_ id: String) {
+        selectionFollowsHover = false
         if selection != id {
             selection = id
             pendingDestructiveID = nil
@@ -257,6 +278,7 @@ public final class PanelViewModel: ObservableObject {
     }
 
     public func moveSelection(_ offset: Int) {
+        hoverSelectionSuppressed = true
         let list = filteredEntries
         guard !list.isEmpty else { return }
         let current = list.firstIndex { $0.id == selection } ?? (offset > 0 ? -1 : 0)
