@@ -78,6 +78,16 @@ curl -s -X POST localhost:47820/v1/actions/system.volume \
   -d '{"value": 40}'
 ```
 
+### 统计
+
+```
+GET /v1/stats
+→ { "total": 128, "today": 12, "last7Days": 61, "pinned": 3, "actions": 9,
+    "characters": 5210, "kinds": [{"name":"text","count":80}],
+    "sources": [{"name":"Safari","count":40}], "categories": [], "topActions": [],
+    "days": [{"date":"2026-12-04","count":12}], "hours": [0,0,…] }
+```
+
 ### 分类
 
 ```

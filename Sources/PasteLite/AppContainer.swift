@@ -67,6 +67,14 @@ final class AppContainer {
             .store(in: &cancellables)
     }
 
+    // MARK: - 统计
+
+    private(set) lazy var statsViewModel = StatsViewModel(
+        repository: repository, registry: registry,
+        categoryStore: categoryStore, imageDirectory: AppPaths.images
+    )
+    private(set) lazy var statsWindow = StatsWindowController(viewModel: statsViewModel, settings: settings)
+
     // MARK: - Agent 接口
 
     /// agentToken 只在启用时生成，避免无谓地在磁盘上留文件
@@ -165,6 +173,7 @@ final class AppContainer {
         let vm = HomeViewModel(settings: settings, repository: repository, registry: registry, sync: syncService)
         vm.openPanel = { [weak self] in self?.panelController.toggle() }
         vm.openSettings = { [weak self] in self?.onOpenSettings?() }
+        vm.openStats = { [weak self] in self?.statsWindow.show() }
         return vm
     }()
     private(set) lazy var mainWindowController = MainWindowController(

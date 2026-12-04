@@ -103,6 +103,47 @@ public struct AgentAction: Codable, Sendable {
     public var currentValue: ActionValue?
 }
 
+/// 使用统计（agent 可读取）
+public struct AgentStats: Codable, Sendable {
+    public struct Slice: Codable, Sendable {
+        public var name: String
+        public var count: Int
+    }
+
+    public struct Day: Codable, Sendable {
+        public var date: String
+        public var count: Int
+    }
+
+    public var total: Int
+    public var today: Int
+    public var last7Days: Int
+    public var pinned: Int
+    public var actions: Int
+    public var characters: Int
+    public var kinds: [Slice]
+    public var sources: [Slice]
+    public var categories: [Slice]
+    public var topActions: [Slice]
+    public var days: [Day]
+    public var hours: [Int]
+
+    public init(stats: UsageStats, dateFormatter: DateFormatter) {
+        total = stats.total
+        today = stats.today
+        last7Days = stats.last7Days
+        pinned = stats.pinned
+        actions = stats.actionCount
+        characters = stats.totalCharacters
+        kinds = stats.kinds.map { Slice(name: $0.kind.rawValue, count: $0.count) }
+        sources = stats.sources.map { Slice(name: $0.name, count: $0.count) }
+        categories = stats.categories.map { Slice(name: $0.name, count: $0.count) }
+        topActions = stats.actions.map { Slice(name: $0.name, count: $0.count) }
+        days = stats.days.map { Day(date: dateFormatter.string(from: $0.day), count: $0.count) }
+        hours = stats.hours.map(\.count)
+    }
+}
+
 public struct AgentCategory: Codable, Sendable {
     public init(id: String, name: String, colorHex: String) {
         self.id = id

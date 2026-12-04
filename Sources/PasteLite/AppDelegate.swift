@@ -76,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             container.panelViewModel.assignCategory(index: index)
         case "authorize":
             container.settingsViewModel.reauthorizeAccessibility()
+        case "stats":
+            container.statsWindow.show()
         case "settings":
             let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "tab" }?.value
@@ -149,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "主界面…", action: #selector(showMainWindow), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "统计…", action: #selector(openStats), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "显示面板  \(container.settings.hotkey.displayString)", action: #selector(togglePanel), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "AI 对话  \(container.settings.aiHotkey.displayString)", action: #selector(showAI), keyEquivalent: ""))
@@ -177,6 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func clearHistory() {
         container.repository.removeAll()
+    }
+
+    @objc private func openStats() {
+        container.statsWindow.show()
     }
 
     @objc private func openSettings() {

@@ -19,6 +19,7 @@ public final class HomeViewModel: ObservableObject {
 
     public var openPanel: (() -> Void)?
     public var openSettings: (() -> Void)?
+    public var openStats: (() -> Void)?
 
     public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry,
                 sync: ICloudSyncService? = nil) {
@@ -42,6 +43,21 @@ public final class HomeViewModel: ObservableObject {
     }
 
     /// 最近的几张卡片（用于概览）
+    /// 首页用的轻量统计（14 天窗口）
+    public var stats: UsageStats {
+        let categories = Dictionary(uniqueKeysWithValues: categoryStoreNames.map { ($0.id, $0.name) })
+        let titles = Dictionary(uniqueKeysWithValues: registry.definitions.map { ($0.id, $0.title) })
+        return UsageStats.compute(items: repository.items,
+                                  actionCards: repository.actionCards,
+                                  categoryNames: categories,
+                                  actionTitles: titles,
+                                  dayWindow: 14)
+    }
+
+    private var categoryStoreNames: [ClipCategory] {
+        (try? JSONFileStore<ClipCategory>(fileURL: AppPaths.applicationSupport.appendingPathComponent("categories.json")).load()) ?? []
+    }
+
     public var recentEntries: [CardEntry] {
         repository.items.prefix(6).map { CardEntry.clip($0) }
     }
@@ -95,6 +111,7 @@ public struct HomeView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     panelSection
+                    statsSection
                     historySection
                     moduleSection
                     permissionSection
@@ -125,6 +142,11 @@ public struct HomeView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Button { viewModel.openStats?() } label: {
+                Label("统计", systemImage: "chart.bar.xaxis")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
             VStack(alignment: .trailing, spacing: 6) {
                 if let sync = viewModel.sync { SyncChip(sync: sync) }
                 statusChip(ok: viewModel.accessibilityGranted,
@@ -163,6 +185,37 @@ public struct HomeView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut("v", modifiers: [.command, .shift])
+            }
+        }
+    }
+
+    private var statsSection: some View {
+        SectionCard(title: "统计", symbol: "chart.bar.fill") {
+            let stats = viewModel.stats
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 22) {
+                    stat(number: "\(stats.total)", label: "累计复制")
+                    stat(number: "\(stats.today)", label: "今日")
+                    stat(number: "\(stats.last7Days)", label: "近 7 天")
+                    stat(number: "\(stats.actionCount)", label: "动作执行")
+                    Spacer()
+                    Button("查看详细统计…") { viewModel.openStats?() }
+                }
+                if stats.total > 0 {
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ForEach(stats.days.suffix(14)) { bucket in
+                            let peak = max(stats.peakDayCount, 1)
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Color.accentColor.opacity(bucket.count > 0 ? 0.85 : 0.15))
+                                .frame(height: max(3, CGFloat(bucket.count) / CGFloat(peak) * 34))
+                                .help("\(bucket.count) 条")
+                        }
+                        Spacer()
+                        Text("最近 14 天")
+                            .font(.system(size: 11)).foregroundStyle(.tertiary)
+                    }
+                    .frame(height: 40, alignment: .bottom)
+                }
             }
         }
     }

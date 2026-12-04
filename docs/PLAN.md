@@ -160,3 +160,10 @@
 - 与 UI 的关系：agent 写历史 → 面板实时刷新（走仓库的 objectWillChange）；agent 改分类 → `PanelViewModel.reloadCategories()`。
 - 测试：`Tests/PasteInfraTests/AgentAPITests.swift`（路由 10 例 + HTTP 解析 3 例）。
 - 下一步：面板控制、AI 转发（`/v1/ai/ask`）、MCP 薄封装。
+
+## 11. 统计
+
+- 模型：`PasteCore/UsageStats.swift` 纯函数计算（注入 `now`/`calendar`，可测），字段含总量、今日、近 7 天、置顶、动作执行数、字符数、类型分布、来源、分类、动作排行、每日柱、24 小时分布。
+- 界面：`PasteUI/StatsView.swift`（独立窗口 800×840，`pastelite://stats`、菜单栏「统计…」、主界面按钮三处入口），14/7/30 天可切换；首页 `统计` 卡片给缩略时间线。
+- 接口：`GET /v1/stats`，agent 可直接读取同一份数据。
+- 测试：`Tests/PasteCoreTests/StatsTests.swift`（7 例）。

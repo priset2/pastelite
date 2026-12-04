@@ -68,6 +68,8 @@ public final class AgentRouter {
         case ("POST", "actions"):
             guard parts.count == 3 else { throw AgentFailure(code: .badRequest, message: "缺少动作 ID") }
             return try await runAction(id: parts[2], request: request)
+        case ("GET", "stats"):
+            return try ok(stats())
         case ("GET", "categories"):
             return try ok(categories())
         case ("POST", "categories"):
@@ -300,6 +302,20 @@ public final class AgentRouter {
                 }
             }
         }
+    }
+
+    // MARK: - 统计
+
+    private func stats() -> AgentStats {
+        let categoryNames = Dictionary(uniqueKeysWithValues: categoryStore.load().map { ($0.id, $0.name) })
+        let actionTitles = Dictionary(uniqueKeysWithValues: registry.definitions.map { ($0.id, $0.title) })
+        let usage = UsageStats.compute(items: repository.items,
+                                       actionCards: repository.actionCards,
+                                       categoryNames: categoryNames,
+                                       actionTitles: actionTitles)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return AgentStats(stats: usage, dateFormatter: formatter)
     }
 
     // MARK: - categories
