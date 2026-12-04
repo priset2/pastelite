@@ -58,9 +58,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             container.panelController.show()
         case "filter":
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-            let id = items?.first { $0.name == "id" }?.value
             container.panelController.show()
-            container.panelViewModel.selectCategory(id?.isEmpty == true ? nil : id)
+            if let kind = items?.first(where: { $0.name == "kind" })?.value,
+               let clipKind = ClipKind(rawValue: kind) {
+                container.panelViewModel.select(.kind(clipKind))
+            } else if items?.first(where: { $0.name == "actions" }) != nil {
+                container.panelViewModel.select(.actions)
+            } else {
+                let id = items?.first { $0.name == "id" }?.value
+                container.panelViewModel.selectCategory(id?.isEmpty == true ? nil : id)
+            }
         case "assign":
             let index = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "index" }?.value.flatMap(Int.init) ?? 0

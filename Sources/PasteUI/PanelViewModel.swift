@@ -26,8 +26,8 @@ public final class PanelViewModel: ObservableObject {
     @Published public private(set) var pendingDestructiveID: String?
     /// 分类（类似 Paste 的剪贴板/服务器/个人信息/提示词）
     @Published public private(set) var categories: [ClipCategory] = []
-    /// 当前筛选的分类；nil = 全部
-    @Published public var selectedCategoryID: String?
+    /// 当前筛选：全部 / 按卡片类型 / 动作卡片 / 自建分类
+    @Published public var filter: PanelFilter = .all
     @Published public var notice: String?
     @Published public private(set) var isExecuting = false
 
@@ -99,10 +99,23 @@ public final class PanelViewModel: ObservableObject {
 
     public var filteredEntries: [CardEntry] {
         var base = allEntries
-        if let selectedCategoryID {
+        switch filter {
+        case .all:
+            break
+        case .kind(let kind):
             base = base.filter { entry in
                 guard case .clip(let item) = entry else { return false }
-                return item.categoryList.contains(selectedCategoryID)
+                return item.kind == kind
+            }
+        case .actions:
+            base = base.filter { entry in
+                if case .clip = entry { return false }
+                return true
+            }
+        case .custom(let id):
+            base = base.filter { entry in
+                guard case .clip(let item) = entry else { return false }
+                return item.categoryList.contains(id)
             }
         }
         let keyword = query.trimmingCharacters(in: .whitespaces)
@@ -272,7 +285,7 @@ public final class PanelViewModel: ObservableObject {
     public func deleteCategory(_ category: ClipCategory) {
         categories.removeAll { $0.id == category.id }
         categoryStore.save(categories)
-        if selectedCategoryID == category.id { selectedCategoryID = nil }
+        if filter == .custom(category.id) { filter = .all }
         for item in repository.items where item.categoryList.contains(category.id) {
             repository.setCategories(item.categoryList.filter { $0 != category.id }, for: item.id)
         }
@@ -302,11 +315,29 @@ public final class PanelViewModel: ObservableObject {
     }
 
     public func selectCategory(_ id: String?) {
+        select(id.map { PanelFilter.custom($0) } ?? .all)
+    }
+
+    public func select(_ newFilter: PanelFilter) {
         withAnimation(Motion.quick) {
-            selectedCategoryID = id
+            filter = newFilter
             query = ""
             selection = filteredEntries.first?.id
             previewEntry = nil
+        }
+    }
+
+    /// 某类卡片当前有多少张（用于只显示有内容的类型）
+    public func count(for filter: PanelFilter) -> Int {
+        switch filter {
+        case .all:
+            return repository.items.count
+        case .kind(let kind):
+            return repository.items.filter { $0.kind == kind }.count
+        case .actions:
+            return repository.actionCards.count
+        case .custom(let id):
+            return repository.items.filter { $0.categoryList.contains(id) }.count
         }
     }
 

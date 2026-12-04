@@ -128,84 +128,107 @@ public struct PanelView: View {
 
     // MARK: - 分类条
 
+    /// 按软件自己的卡片类型分组：全部 / 文本 / 链接 / … / 动作 / 自建分类
     private var categoryBar: some View {
-        HStack(spacing: 8) {
-            categoryChip(title: "剪贴板", hex: nil, symbol: "clock.arrow.circlepath",
-                         isSelected: viewModel.selectedCategoryID == nil) {
-                viewModel.selectCategory(nil)
-            }
-            ForEach(viewModel.categories) { category in
-                categoryChip(title: category.name, hex: category.colorHex, symbol: nil,
-                             isSelected: viewModel.selectedCategoryID == category.id) {
-                    viewModel.selectCategory(category.id)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(title: "全部", color: .accentColor, symbol: "square.grid.2x2",
+                     isSelected: viewModel.filter == .all) {
+                    viewModel.select(.all)
                 }
-                .contextMenu {
-                    Button("删除分类", role: .destructive) { viewModel.deleteCategory(category) }
-                }
-            }
 
-            if isCreatingCategory {
-                TextField("新分类名称", text: $newCategoryName)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .focused($newCategoryFocused)
-                    .onSubmit {
-                        if let created = viewModel.createCategory(named: newCategoryName) {
-                            viewModel.selectCategory(created.id)
+                ForEach(ClipKind.allCases, id: \.self) { kind in
+                    let count = viewModel.count(for: .kind(kind))
+                    if count > 0 {
+                        chip(title: kind.title, color: Palette.color(for: kind),
+                             symbol: Palette.symbol(for: kind),
+                             isSelected: viewModel.filter == .kind(kind)) {
+                            viewModel.select(.kind(kind))
                         }
-                        newCategoryName = ""
-                        isCreatingCategory = false
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
-                    .frame(width: 132)
-                    .onExitCommand {
-                        newCategoryName = ""
-                        isCreatingCategory = false
-                        searchFocused = true
-                    }
-            } else {
-                Button {
-                    isCreatingCategory = true
-                    newCategoryFocused = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 26, height: 26)
-                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
-                .help("新建分类")
+
+                if viewModel.count(for: .actions) > 0 {
+                    chip(title: "动作", color: Palette.action, symbol: "slider.horizontal.3",
+                         isSelected: viewModel.filter == .actions) {
+                        viewModel.select(.actions)
+                    }
+                }
+
+                ForEach(viewModel.categories) { category in
+                    chip(title: category.name, color: Palette.color(hex: category.colorHex),
+                         symbol: nil, isSelected: viewModel.filter == .custom(category.id)) {
+                        viewModel.select(.custom(category.id))
+                    }
+                    .contextMenu {
+                        Button("删除分类", role: .destructive) { viewModel.deleteCategory(category) }
+                    }
+                }
+
+                newCategoryControl
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 2)
         }
         .frame(height: 30)
     }
 
-    private func categoryChip(title: String, hex: String?, symbol: String?,
-                              isSelected: Bool, action: @escaping () -> Void) -> some View {
-        let color = hex.map { Palette.color(hex: $0) } ?? Color.secondary
-        return Button(action: action) {
+    @ViewBuilder
+    private var newCategoryControl: some View {
+        if isCreatingCategory {
+            TextField("自定义分类", text: $newCategoryName)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .focused($newCategoryFocused)
+                .onSubmit {
+                    if let created = viewModel.createCategory(named: newCategoryName) {
+                        viewModel.select(.custom(created.id))
+                    }
+                    newCategoryName = ""
+                    isCreatingCategory = false
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+                .frame(width: 132)
+                .onExitCommand {
+                    newCategoryName = ""
+                    isCreatingCategory = false
+                    searchFocused = true
+                }
+        } else {
+            Button {
+                isCreatingCategory = true
+                newCategoryFocused = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+            .help("新建自定义分类")
+        }
+    }
+
+    private func chip(title: String, color: Color, symbol: String?,
+                      isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 6) {
                 if let symbol {
-                    Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                    Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
                 } else {
                     Circle().fill(color).frame(width: 8, height: 8)
                 }
                 Text(title).font(.system(size: 12, weight: isSelected ? .semibold : .regular))
             }
             .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.72))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 11)
             .frame(height: 28)
-            .background(
-                Capsule().fill(isSelected ? (hex == nil ? Color.accentColor : color) : Color.clear)
-            )
+            .background(Capsule().fill(isSelected ? color : Color.clear))
             .overlay(Capsule().strokeBorder(Color.primary.opacity(isSelected ? 0 : 0.08), lineWidth: 1))
-            .liquidGlass(in: Capsule(), interactive: true,
-                         fallback: AnyShapeStyle(isSelected ? AnyShapeStyle(Color.clear) : AnyShapeStyle(Color.primary.opacity(0.05))))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
