@@ -143,12 +143,17 @@ public final class PanelViewModel: ObservableObject {
 
     private var justOpened = false
 
+    /// 面板刚打开的这段时间里，列表不要跟随选中项滚动（否则会把位置拽到上次选中的卡片）
+    @Published public private(set) var isOpening = false
+
     public func prepare() {
         displayToken += 1
         justOpened = true
+        isOpening = true
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 800_000_000)
+            try? await Task.sleep(nanoseconds: 700_000_000)
             self.justOpened = false
+            self.isOpening = false
         }
         query = ""
         previewEntry = nil

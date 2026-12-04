@@ -314,28 +314,11 @@ public struct PanelView: View {
                 .padding(.top, 14)
                 .animation(Motion.spring, value: viewModel.filteredEntries.map(\.id))
             }
+            .background(ScrollOriginReset(token: viewModel.displayToken))
             .onChange(of: viewModel.selection) { _, id in
-                guard let id else { return }
+                guard let id, !viewModel.isOpening else { return }
                 withAnimation(Motion.spring) { proxy.scrollTo(id, anchor: .center) }
             }
-            .onChange(of: viewModel.filter) { _, _ in
-                guard let id = viewModel.filteredEntries.first?.id else { return }
-                withAnimation(Motion.spring) { proxy.scrollTo(id, anchor: .leading) }
-            }
-            .onAppear { snapToLeading(proxy) }
-            .onChange(of: viewModel.displayToken) { _, _ in snapToLeading(proxy) }
-        }
-    }
-
-    /// 面板每次打开都回到最新一张（ScrollView 会记住上次偏移，需要显式拉回）
-    private func snapToLeading(_ proxy: ScrollViewProxy) {
-        guard let id = viewModel.filteredEntries.first?.id else { return }
-        viewModel.selection = id
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 20_000_000)
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { proxy.scrollTo(id, anchor: .leading) }
         }
     }
 
@@ -388,5 +371,34 @@ public struct PanelView: View {
             Text(label).font(.system(size: 11))
         }
         .foregroundStyle(.secondary)
+    }
+}
+
+
+/// 把 SwiftUI ScrollView 的滚动位置强制归零。
+/// SwiftUI 的 `scrollTo(anchor: .leading)` 会把内边距算进去，导致首张卡片被裁掉一角；
+/// 直接改底层 NSScrollView 的 origin 更可靠，也不需要动画。
+private struct ScrollOriginReset: NSViewRepresentable {
+    let token: Int
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        guard context.coordinator.lastToken != token else { return }
+        context.coordinator.lastToken = token
+        DispatchQueue.main.async {
+            guard let scrollView = view.enclosingScrollView else { return }
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: 0))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var lastToken = -1
     }
 }
