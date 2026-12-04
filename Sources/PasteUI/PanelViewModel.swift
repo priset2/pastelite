@@ -317,6 +317,29 @@ public final class PanelViewModel: ObservableObject {
         showNotice("已复制")
     }
 
+    // MARK: - 简单编辑
+
+    /// 文本编辑保存：写回同一条历史，预览同步刷新
+    public func saveText(_ item: ClipItem, text: String) {
+        repository.updateText(item.id, text: text)
+        if let updated = repository.items.first(where: { $0.id == item.id }) {
+            previewEntry = .clip(updated)
+        }
+        showNotice("已保存")
+    }
+
+    /// 图片编辑保存：旋转/翻转后的 PNG 写回同一条历史
+    public func saveImage(_ item: ClipItem, pngData: Data, width: Int, height: Int) {
+        do {
+            if let updated = try repository.replaceImage(item.id, pngData: pngData, width: width, height: height) {
+                previewEntry = .clip(updated)
+            }
+            showNotice("已保存")
+        } catch {
+            showNotice("保存失败：\(error.localizedDescription)")
+        }
+    }
+
     // MARK: - 粘贴栈
 
     /// 按入栈顺序解析出卡片；历史里已删除的会自动跳过

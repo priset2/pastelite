@@ -175,6 +175,13 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - 执行点只有两处：`AppDelegate.capture` 进来时改写条目，`PanelController.paste` 出去时决定 `plainText` 与 trim。规则只影响这两个方向，不侵入仓库、同步和 Agent 接口。
 - `PasteUI/RulesSettingsView.swift`：设置 → 规则，列表 + 编辑 sheet；分类在 sheet 内可直接新建，并通知面板刷新胶囊条。
 
+## 预览与简单编辑
+
+- 图片预览用系统 `QLPreviewView`（`QuickLookImageView`）：缩放、滚动、色彩管理交给 Quick Look，不再自己缩图。预览面板里的图片在没编辑时就是 QL 视图；一旦旋转/翻转，切到内存里的编辑图，保存后 QL 重新指向新文件。
+- 图片编辑只做几何变换：左/右旋转 90°、水平翻转、还原；`ImageEditing` 用 Core Graphics 在后台按全分辨率处理，保存时编码 PNG，由 `HistoryRepository.replaceImage` 写新文件并清理旧文件（`imageWidth/Height` 同步更新）。
+- 文本编辑：`text` / `link` 卡片在预览里可「编辑」，保存写回同一条历史（链接会同步校验并更新 `urlString`）；富文本不提供纯文本编辑，避免丢格式。
+- 预览里的编辑都是「先改内存、后写历史」，取消/关闭预览不影响原卡片。
+
 ## 纸片材质（拟物化）
 
 卡片不是"彩色圆角块"，而是一张有厚度的纸；这是刻意的质感层，不能靠改一两个颜色实现。

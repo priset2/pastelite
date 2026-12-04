@@ -13,6 +13,8 @@ struct PreviewOverlay: View {
     let onConfirm: () -> Void
     let onCopy: () -> Void
     let onDelete: () -> Void
+    let onSaveText: (String) -> Void
+    let onSaveImage: (Data, Int, Int) -> Void
     var needsStateRead: Bool = false
     var onRequestState: () -> Void = {}
 
@@ -46,6 +48,8 @@ struct PreviewOverlay: View {
         guard case .clip(let item) = entry else { return 234 }
         switch item.kind {
         case .image, .pdf, .color: return 300
+        case .text: return 300
+        case .richText: return 260
         case .file: return 240
         default: return 210
         }
@@ -84,7 +88,7 @@ struct PreviewOverlay: View {
     private var content: some View {
         switch entry {
         case .clip(let item):
-            ClipPreviewContent(item: item)
+            ClipPreviewContent(item: item, onSaveText: onSaveText, onSaveImage: onSaveImage)
 
         case .actionTemplate(let def), .actionCard(_, let def):
             ActionPreviewContent(
@@ -264,79 +268,197 @@ private struct ActionPreviewContent: View {
 /// 内容卡片的预览内容
 private struct ClipPreviewContent: View {
     let item: ClipItem
-    @State private var image: NSImage?
+    let onSaveText: (String) -> Void
+    let onSaveImage: (Data, Int, Int) -> Void
+
+    @State private var editedImage: NSImage?
+    @State private var isEditingText = false
+    @State private var draftText = ""
 
     var body: some View {
         switch item.kind {
-        case .image:
-            Group {
-                if let image {
-                    ScrollView([.horizontal, .vertical]) {
-                        Image(nsImage: image).resizable().scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .image: imageBody
+        case .color: colorBody
+        case .pdf: pdfBody
+        case .file: fileBody
+        default: textBody
+        }
+    }
+
+    // MARK: - 文本
+
+    private var textBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if isEditingText {
+                TextEditor(text: $draftText)
+                    .font(.system(size: 15))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(nsColor: .textBackgroundColor).opacity(0.6))
+                    )
+                HStack {
+                    Text("编辑会写回这条历史")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("取消") { isEditingText = false }
+                    Button("保存") {
+                        onSaveText(draftText)
+                        isEditingText = false
                     }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ScrollView([.vertical]) {
+                    Text(item.body)
+                        .font(.system(size: 15))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding(.vertical, 4)
+                }
+                if item.kind == .text || item.kind == .link {
+                    HStack {
+                        Spacer()
+                        Button {
+                            draftText = item.body
+                            isEditingText = true
+                        } label: {
+                            Label("编辑", systemImage: "pencil")
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 图片
+
+    private var imageBody: some View {
+        VStack(spacing: 6) {
+            Group {
+                if let shown = editedImage {
+                    Image(nsImage: shown)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let url = imageURL, FileManager.default.fileExists(atPath: url.path) {
+                    QuickLookImageView(url: url)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .task(id: item.imageFileName) {
-                guard let name = item.imageFileName else { return }
-                image = await Task.detached { ThumbnailProvider.shared.thumbnail(fileName: name, maxPixel: 1600) }.value
-            }
+            imageToolbar
+        }
+        .onChange(of: item.imageFileName) { _, _ in editedImage = nil }
+    }
 
-        case .color:
-            VStack(spacing: 16) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(hex: item.colorHex ?? "#000000"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
-                Text(item.colorHex ?? "")
-                    .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                    .textSelection(.enabled)
+    private var imageToolbar: some View {
+        HStack(spacing: 6) {
+            toolbarButton("rotate.left", help: "向左旋转 90°") { rotate(clockwise: false) }
+            toolbarButton("rotate.right", help: "向右旋转 90°") { rotate(clockwise: true) }
+            toolbarButton("arrow.left.and.right", help: "水平翻转") { flip() }
+            if editedImage != nil {
+                Divider().frame(height: 14)
+                Button("还原") { editedImage = nil }
+                    .controlSize(.small)
+                Button("保存") { saveImage() }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+        .animation(Motion.quick, value: editedImage != nil)
+    }
+
+    private func toolbarButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5, weight: .semibold))
+                .frame(width: 22, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private var imageURL: URL? {
+        item.imageFileName.map { ImageStore(directory: AppPaths.images).url(for: $0) }
+    }
+
+    private func rotate(clockwise: Bool) {
+        guard let url = imageURL, let base = editedImage ?? ImageEditing.loadFullImage(at: url),
+              let next = ImageEditing.rotated(base, clockwise: clockwise) else { return }
+        editedImage = next
+    }
+
+    private func flip() {
+        guard let url = imageURL, let base = editedImage ?? ImageEditing.loadFullImage(at: url),
+              let next = ImageEditing.flippedHorizontally(base) else { return }
+        editedImage = next
+    }
+
+    private func saveImage() {
+        guard let img = editedImage,
+              let data = ImageEditing.pngData(img),
+              let size = ImageEditing.pixelSize(img) else { return }
+        onSaveImage(data, size.width, size.height)
+        editedImage = nil
+    }
+
+    // MARK: - 颜色 / PDF / 文件
+
+    private var colorBody: some View {
+        VStack(spacing: 16) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(hex: item.colorHex ?? "#000000"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+            Text(item.colorHex ?? "")
+                .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                .textSelection(.enabled)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var pdfBody: some View {
+        Group {
+            if let url = item.pdfFileName.map({ ImageStore(directory: AppPaths.images).url(for: $0) }),
+               FileManager.default.fileExists(atPath: url.path) {
+                PDFViewWrapper(url: url)
+            } else {
+                Text("PDF 文件不存在（可能已从其它设备同步且附件未下载）")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var fileBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(item.filePaths, id: \.self) { path in
+                    HStack(spacing: 10) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                            .resizable().frame(width: 40, height: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text((path as NSString).lastPathComponent).font(.system(size: 14, weight: .medium))
+                            Text((path as NSString).deletingLastPathComponent)
+                                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                    .help("在访达中显示")
+                }
             }
             .padding(.vertical, 4)
-
-        case .pdf:
-            Group {
-                if let url = item.pdfFileName.map({ ImageStore(directory: AppPaths.images).url(for: $0) }),
-                   FileManager.default.fileExists(atPath: url.path) {
-                    PDFViewWrapper(url: url)
-                } else {
-                    Text("PDF 文件不存在（可能已从其它设备同步且附件未下载）")
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-        case .file:
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(item.filePaths, id: \.self) { path in
-                        HStack(spacing: 10) {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
-                                .resizable().frame(width: 40, height: 40)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text((path as NSString).lastPathComponent).font(.system(size: 14, weight: .medium))
-                                Text((path as NSString).deletingLastPathComponent)
-                                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            }
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                        .help("在访达中显示")
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-
-        default:
-            ScrollView([.vertical]) {
-                Text(item.body)
-                    .font(.system(size: 15))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.vertical, 4)
-            }
         }
     }
 }

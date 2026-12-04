@@ -73,6 +73,34 @@ public final class HistoryRepository: ObservableObject {
         onChange?()
     }
 
+    /// 编辑文本内容（只改正文，类型/分类/置顶保持）
+    public func updateText(_ itemID: UUID, text: String) {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        guard items[index].text != text else { return }
+        items[index].text = text
+        if items[index].kind == .link {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            items[index].urlString = URL(string: trimmed) == nil ? items[index].urlString : trimmed
+        }
+        scheduleSave()
+        onChange?()
+    }
+
+    /// 用编辑后的 PNG 替换图片：写新文件、删旧文件，返回更新后的条目
+    @discardableResult
+    public func replaceImage(_ itemID: UUID, pngData: Data, width: Int, height: Int) throws -> ClipItem? {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return nil }
+        let fileName = try imageStore.save(pngData)
+        let old = items[index].imageFileName
+        items[index].imageFileName = fileName
+        items[index].imageWidth = width
+        items[index].imageHeight = height
+        if let old, old != fileName { imageStore.delete(fileName: old) }
+        scheduleSave()
+        onChange?()
+        return items[index]
+    }
+
     /// 设置某条内容的分类（多选）
     public func setCategories(_ ids: [String], for itemID: UUID) {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }

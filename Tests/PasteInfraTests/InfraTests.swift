@@ -163,6 +163,34 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
         #expect(try store.load().map(\.text) == ["b"])
     }
 
+    @Test("编辑文本写回同一条历史并落盘") func editText() throws {
+        let dir = makeTempDir()
+        let store = JSONHistoryStore(directory: dir)
+        let repo = HistoryRepository(store: store, imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 10)
+        repo.add(ClipItem(kind: .text, text: "old"))
+        let id = repo.items[0].id
+        repo.updateText(id, text: "new")
+        #expect(repo.items.count == 1)
+        #expect(repo.items[0].text == "new")
+        repo.flush()
+        #expect(try store.load().first?.text == "new")
+    }
+
+    @Test("替换图片写新文件并清理旧文件") func replaceImage() throws {
+        let dir = makeTempDir()
+        let images = ImageStore(directory: dir.appendingPathComponent("Images"))
+        let repo = HistoryRepository(store: JSONHistoryStore(directory: dir), imageStore: images, limit: 10)
+        let oldName = try images.save(Data([1, 2, 3]))
+        repo.add(ClipItem(kind: .image, imageFileName: oldName, imageWidth: 1, imageHeight: 1))
+        let updated = try repo.replaceImage(repo.items[0].id, pngData: Data([9, 9]), width: 2, height: 3)
+        #expect(updated?.imageWidth == 2)
+        #expect(updated?.imageHeight == 3)
+        #expect(updated?.imageFileName != oldName)
+        #expect(!FileManager.default.fileExists(atPath: images.url(for: oldName).path))
+        let newName = try #require(updated?.imageFileName)
+        #expect(FileManager.default.fileExists(atPath: images.url(for: newName).path))
+    }
+
     @Test("限额变化时淘汰并保留置顶") func limitChange() {
         let dir = makeTempDir()
         let repo = HistoryRepository(store: JSONHistoryStore(directory: dir), imageStore: ImageStore(directory: dir), limit: 10)

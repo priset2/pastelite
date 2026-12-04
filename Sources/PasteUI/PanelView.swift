@@ -70,6 +70,12 @@ public struct PanelView: View {
                     onConfirm: { viewModel.confirmPreview() },
                     onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
                     onDelete: { viewModel.delete(entry) },
+                    onSaveText: { text in
+                        if case .clip(let item) = entry { viewModel.saveText(item, text: text) }
+                    },
+                    onSaveImage: { data, width, height in
+                        if case .clip(let item) = entry { viewModel.saveImage(item, pngData: data, width: width, height: height) }
+                    },
                     needsStateRead: viewModel.previewNeedsStateRead,
                     onRequestState: { viewModel.readConsentState() }
                 )
