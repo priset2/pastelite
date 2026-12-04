@@ -68,3 +68,24 @@ PasteLite 可以被本机 AI agent 直接调用：本地 HTTP + Bearer token，�
 TOKEN=$(cat ~/Library/Application\ Support/PasteLite/agent-token.txt)
 curl -s localhost:47820/v1/health -H "Authorization: Bearer $TOKEN"
 ```
+
+## MCP server
+
+`pastelite-mcp` 把同一套接口封装成标准 MCP server（stdio），可以直接挂到 Claude Desktop、Cursor 等客户端：
+
+```bash
+swift build -c release --product pastelite-mcp
+```
+
+```json
+{
+  "mcpServers": {
+    "pastelite": {
+      "command": "/你的路径/pastelite/.build/release/pastelite-mcp",
+      "env": { "PASTELITE_PORT": "47820" }
+    }
+  }
+}
+```
+
+11 个工具（列卡片、读卡片、写剪贴板、粘贴、执行系统动作、分类、统计）+ 2 类资源。详见 [docs/MCP.md](docs/MCP.md)。

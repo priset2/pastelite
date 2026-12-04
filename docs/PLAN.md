@@ -159,7 +159,7 @@
 - 分层：`PasteCore/AgentAPI.swift`（DTO 与信封）→ `PasteInfra/AgentRouter.swift`（业务路由，纯主线程、可单测）→ `PasteInfra/AgentServer.swift`（Network.framework 极简 HTTP/1.1）。网络层只做解析与鉴权，不掺业务。
 - 与 UI 的关系：agent 写历史 → 面板实时刷新（走仓库的 objectWillChange）；agent 改分类 → `PanelViewModel.reloadCategories()`。
 - 测试：`Tests/PasteInfraTests/AgentAPITests.swift`（路由 10 例 + HTTP 解析 3 例）。
-- 下一步：面板控制、AI 转发（`/v1/ai/ask`）、MCP 薄封装。
+- 下一步：面板控制、AI 转发（`/v1/ai/ask`）。
 
 ## 11. 统计
 
@@ -167,3 +167,11 @@
 - 界面：`PasteUI/StatsView.swift`（独立窗口 800×840，`pastelite://stats`、菜单栏「统计…」、主界面按钮三处入口），14/7/30 天可切换；首页 `统计` 卡片给缩略时间线。
 - 接口：`GET /v1/stats`，agent 可直接读取同一份数据。
 - 测试：`Tests/PasteCoreTests/StatsTests.swift`（7 例）。
+
+## 12. MCP server（已实现）
+
+- 形态：`PasteLiteMCP` 可执行目标（product `pastelite-mcp`），stdio + JSON-RPC 2.0，`protocolVersion` 取 `2025-06-18`。
+- 分层：`PasteMCPKit/AgentTransport.swift`（传输抽象 + `URLSession` 实现，token 从环境变量或 token 文件读）→ `PasteMCPKit/MCPServer.swift`（协议与工具/资源定义，纯「一行进一行出」）→ `PasteLiteMCP/main.swift`（读 stdin 循环，日志走 stderr）。
+- 工具 11 个：`paste_list`/`paste_get`/`paste_create`/`paste_copy`/`paste_paste`/`paste_delete`/`actions_list`/`action_run`/`categories_list`/`category_create`/`stats`；资源 `pastelite://stats` 与 `pastelite://clip/<id>`。
+- 不重写业务：所有调用转本机 HTTP 接口，破坏性动作的 `confirm` 拦截仍在路由层，MCP 不提供旁路。
+- 测试：`Tests/PasteMCPKitTests/MCPTests.swift`（10 例，假传输层覆盖协议、参数映射、错误信封、资源读取）。
