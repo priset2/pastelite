@@ -6,6 +6,7 @@ import PasteInfra
 public enum SettingsTab: String, Hashable, CaseIterable {
     case general
     case hotkey
+    case rules
     case privacy
     case sync
     case modules

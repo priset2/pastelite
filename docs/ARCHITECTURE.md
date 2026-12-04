@@ -149,6 +149,13 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - `PasteUI/PanelViewModel`：`categories`、`selectedCategoryID`、`filteredEntries` 过滤、`toggle/create/deleteCategory`、`assignCategory(index:)`。
 - `PasteUI/PanelView`：`categoryBar` 胶囊条；`ClipCard` 用分类色作为卡片头部主色，右键「分类」多选。
 
+## 自动化规则
+
+- `PasteCore/AutomationRule.swift`：`RuleDirection`（复制时 / 粘贴时）、`RuleAction`（归入分类 / 转纯文本 / 去空白）、`AppTarget`（Bundle ID 精确 + 应用名模糊）、`RuleEngine` 纯函数执行器。
+- `PasteInfra/RuleStore.swift`：`rules.json` 读写；首次启动写入两条示例（终端纯文本、豆包归档），并让 `AppContainer` 保证「豆包」分类存在。
+- 执行点只有两处：`AppDelegate.capture` 进来时改写条目，`PanelController.paste` 出去时决定 `plainText` 与 trim。规则只影响这两个方向，不侵入仓库、同步和 Agent 接口。
+- `PasteUI/RulesSettingsView.swift`：设置 → 规则，列表 + 编辑 sheet；分类在 sheet 内可直接新建，并通知面板刷新胶囊条。
+
 ## 视觉与动效约定（高级感基线）
 
 改动 UI 时沿用下面这组约定，避免每轮各写一套。

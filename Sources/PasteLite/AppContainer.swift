@@ -11,6 +11,7 @@ final class AppContainer {
     let settings: AppSettings
     let imageStore: ImageStore
     let categoryStore: CategoryStore
+    let ruleStore: RuleStore
     let historyStore: HistoryPersisting
     let actionStore: ActionCardPersisting
     let repository: HistoryRepository
@@ -29,7 +30,16 @@ final class AppContainer {
         let support = AppPaths.applicationSupport
         settings = AppSettings()
         imageStore = ImageStore(directory: AppPaths.images)
-        categoryStore = CategoryStore(directory: support)
+        let categories = CategoryStore(directory: support)
+        categoryStore = categories
+        ruleStore = RuleStore(directory: support) { name, colorHex in
+            var all = categories.load()
+            if let existing = all.first(where: { $0.name == name }) { return existing.id }
+            let category = ClipCategory(name: name, colorHex: colorHex)
+            all.append(category)
+            categories.save(all)
+            return category.id
+        }
         historyStore = JSONHistoryStore(directory: support)
         actionStore = JSONActionStore(directory: support)
         tombstoneStore = TombstoneStore(directory: support)
@@ -135,7 +145,7 @@ final class AppContainer {
         return viewModel
     }()
     private(set) lazy var panelController: PanelController = {
-        let controller = PanelController(viewModel: panelViewModel, pasteService: pasteService)
+        let controller = PanelController(viewModel: panelViewModel, pasteService: pasteService, ruleStore: ruleStore)
         controller.onWillShow = { [watcher] in watcher.captureNow() }
         return controller
     }()
@@ -159,9 +169,11 @@ final class AppContainer {
     lazy var settingsViewModel: SettingsViewModel = {
         let viewModel = SettingsViewModel(
             settings: settings, repository: repository, registry: registry,
-            sync: syncService, ai: aiChatViewModel
+            sync: syncService, ai: aiChatViewModel,
+            ruleStore: ruleStore, categoryStore: categoryStore
         )
         viewModel.onAgentTokenRegenerated = { [weak self] in self?.restartAgentServer() }
+        viewModel.onCategoriesChanged = { [weak self] in self?.panelViewModel.reloadCategories() }
         return viewModel
     }()
 

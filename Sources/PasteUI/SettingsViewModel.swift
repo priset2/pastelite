@@ -21,17 +21,47 @@ public final class SettingsViewModel: ObservableObject {
     public let registry: ModuleRegistry
     public let sync: ICloudSyncService?
     public let ai: AIChatViewModel?
+    public let ruleStore: RuleStore?
+    public let categoryStore: CategoryStore?
+    /// 规则编辑时选择分类
+    @Published public var categories: [ClipCategory] = []
 
     private var monitor: Any?
 
     public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry,
-                sync: ICloudSyncService? = nil, ai: AIChatViewModel? = nil) {
+                sync: ICloudSyncService? = nil, ai: AIChatViewModel? = nil,
+                ruleStore: RuleStore? = nil, categoryStore: CategoryStore? = nil) {
         self.settings = settings
         self.repository = repository
         self.registry = registry
         self.sync = sync
         self.ai = ai
+        self.ruleStore = ruleStore
+        self.categoryStore = categoryStore
+        self.categories = categoryStore?.load() ?? []
         observeActivation()
+    }
+
+    // MARK: - 分类（规则里要用）
+
+    /// 分类增删后通知面板刷新筛选条
+    public var onCategoriesChanged: (() -> Void)?
+
+    public func reloadCategories() {
+        categories = categoryStore?.load() ?? []
+    }
+
+    @discardableResult
+    public func createCategory(named rawName: String) -> ClipCategory? {
+        guard let categoryStore else { return nil }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        if let existing = categories.first(where: { $0.name == name }) { return existing }
+        let category = ClipCategory(name: name, colorHex: ClipCategory.colorHex(for: categories.count))
+        categories.append(category)
+        categoryStore.save(categories)
+        onCategoriesChanged?()
+        return category
     }
 
     // MARK: - Agent 接口

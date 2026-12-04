@@ -15,6 +15,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
     private let panel: Panel
     private let viewModel: PanelViewModel
     private let pasteService: PasteService
+    private let ruleStore: RuleStore?
     private var keyMonitor: Any?
     private var previousApp: NSRunningApplication?
     private var isHiding = false
@@ -27,9 +28,10 @@ public final class PanelController: NSObject, NSWindowDelegate {
     /// 显示前回调（用于补一次剪贴板读取）
     public var onWillShow: (() -> Void)?
 
-    public init(viewModel: PanelViewModel, pasteService: PasteService) {
+    public init(viewModel: PanelViewModel, pasteService: PasteService, ruleStore: RuleStore? = nil) {
         self.viewModel = viewModel
         self.pasteService = pasteService
+        self.ruleStore = ruleStore
         panel = Panel(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 432),
             styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
@@ -132,7 +134,13 @@ public final class PanelController: NSObject, NSWindowDelegate {
         let target = previousApp
         hide(animated: false)
         let service = pasteService
-        service.write(item, plainText: plainText)
+        // 目标应用规则：例如 iTerm 里自动转纯文本
+        let prepared = RuleEngine.preparePaste(
+            item, plainText: plainText,
+            bundleID: target?.bundleIdentifier, appName: target?.localizedName,
+            rules: ruleStore?.rules ?? []
+        )
+        service.write(prepared.item, plainText: prepared.plainText)
         Task { [weak self] in
             do {
                 try await service.paste(into: target)

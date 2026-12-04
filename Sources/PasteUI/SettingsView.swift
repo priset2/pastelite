@@ -57,6 +57,7 @@ private extension SettingsView {
             } else {
                 EmptyView()
             }
+        case .rules: RulesTab(viewModel: viewModel)
         case .privacy: PrivacyTab(viewModel: viewModel)
         case .sync:
             if let sync = viewModel.sync {
@@ -75,6 +76,7 @@ extension SettingsTab {
         switch self {
         case .general: return "通用"
         case .hotkey: return "快捷键"
+        case .rules: return "规则"
         case .ai: return "AI"
         case .privacy: return "隐私"
         case .sync: return "同步"
@@ -87,6 +89,7 @@ extension SettingsTab {
         switch self {
         case .general: return "gearshape"
         case .hotkey: return "keyboard"
+        case .rules: return "wand.and.stars"
         case .ai: return "sparkles"
         case .privacy: return "hand.raised"
         case .sync: return "icloud"

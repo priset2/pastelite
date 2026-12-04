@@ -31,7 +31,7 @@ public enum ClipKind: String, Codable, Sendable, CaseIterable {
 public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
     public let id: UUID
     public let createdAt: Date
-    public let kind: ClipKind
+    public var kind: ClipKind
 
     /// 文本内容（链接类型同时保存原始字符串）
     public var text: String?

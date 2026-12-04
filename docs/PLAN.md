@@ -175,3 +175,13 @@
 - 工具 11 个：`paste_list`/`paste_get`/`paste_create`/`paste_copy`/`paste_paste`/`paste_delete`/`actions_list`/`action_run`/`categories_list`/`category_create`/`stats`；资源 `pastelite://stats` 与 `pastelite://clip/<id>`。
 - 不重写业务：所有调用转本机 HTTP 接口，破坏性动作的 `confirm` 拦截仍在路由层，MCP 不提供旁路。
 - 测试：`Tests/PasteMCPKitTests/MCPTests.swift`（10 例，假传输层覆盖协议、参数映射、错误信封、资源读取）。
+
+## 13. 自动化规则（已实现）
+
+- 目标：把「从哪来 / 到哪去」变成可配置的定向处理，替代手工整理。
+- 模型：`AutomationRule`（方向 + 应用目标 + 类型范围 + 动作），`AppTarget` 支持 Bundle ID 精确匹配和应用名模糊匹配（应对豆包这类 Bundle ID 不确定的应用），空目标不生效以防误伤全局。
+- 两条内置示例：`终端里粘贴为纯文本`（iTerm2 / Terminal / Warp / Ghostty）、`从豆包复制的内容归入豆包`（自动创建「豆包」分类）。
+- 执行：复制时在 `AppDelegate.capture` 改写条目（补分类、丢 RTF/HTML、trim）；粘贴时在 `PanelController.paste` 计算 `plainText` 与 trim 后的副本，不改仓库里的原条目。
+- 边界：只在复制 / 粘贴两个入口生效，不影响同步、Agent 接口和复制卡片本身；规则禁用后立即失效，无需重启。
+- 测试：`Tests/PasteCoreTests/RuleTests.swift`（14 例）、`Tests/PasteInfraTests/RuleStoreTests.swift`（3 例）。
+- 下一步：把规则暴露到 Agent 接口 / MCP（`GET /v1/rules`、`rule_create`），以及「按正则改写」这类内容级动作。

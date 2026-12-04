@@ -125,7 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func capture(_ payload: ClipPayload, bundleID: String?, name: String?) {
         guard !container.settings.isExcluded(bundleID: bundleID) else { return }
         do {
-            let item = try container.factory.makeItem(from: payload, sourceBundleID: bundleID, sourceName: name)
+            var item = try container.factory.makeItem(from: payload, sourceBundleID: bundleID, sourceName: name)
+            // 复制时规则：例如从豆包复制的内容自动归入「豆包」分类
+            item = RuleEngine.applyCapture(item, bundleID: bundleID, appName: name, rules: container.ruleStore.rules)
             container.repository.add(item)
         } catch {
             Log.clipboard.error("保存条目失败: \(error.localizedDescription, privacy: .public)")
