@@ -18,6 +18,8 @@ public final class PanelController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private var previousApp: NSRunningApplication?
     private var isHiding = false
+    /// 收起动画的代次，重新打开时作废旧的回调
+    private var hideToken = 0
     /// 刚显示的短暂窗口期内忽略失焦事件（面板首次抢焦点时可能先收到一次 resignKey）
     private var shownAt = Date.distantPast
 
@@ -70,29 +72,49 @@ public final class PanelController: NSObject, NSWindowDelegate {
     }
 
     public func show() {
-        guard !panel.isVisible else { return }
+        guard !panel.isVisible || isHiding else { return }
+        hideToken &+= 1
+        isHiding = false
         shownAt = Date()
         previousApp = NSWorkspace.shared.frontmostApplication
         onWillShow?()
         viewModel.prepare()
         layoutPanel()
 
+        viewModel.presenceProgress = 0
         NSApp.activate(ignoringOtherApps: true)
         panel.alphaValue = 1
         panel.makeKeyAndOrderFront(nil)
         installKeyMonitor()
+
+        // 先让窗口上屏、内容以"收起态"渲染一帧，再切到展开态，SwiftUI 才会有可插值的起点
+        DispatchQueue.main.async { [weak self] in
+            self?.viewModel.presenceProgress = 1
+        }
     }
 
-    public func hide() {
+    public func hide() { hide(animated: true) }
+
+    /// 粘贴这类"要马上让位给目标应用"的场景不做退场动画
+    private func hide(animated: Bool) {
         guard panel.isVisible, !isHiding else { return }
         isHiding = true
+        hideToken &+= 1
+        let token = hideToken
         viewModel.previewEntry = nil
         removeKeyMonitor()
-        // 直接收起：窗口动画在后台/非活跃上下文里可能不执行，统一交给 SwiftUI 处理观感
-        panel.alphaValue = 0
-        panel.orderOut(nil)
-        panel.alphaValue = 1
-        isHiding = false
+        // 收起：内容先做退场动画，窗口随后才下屏（窗口级 alpha 动画在非活跃上下文不可靠）
+        viewModel.presenceProgress = 0
+        guard animated else {
+            panel.orderOut(nil)
+            isHiding = false
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
+            guard let self, self.hideToken == token else { return }
+            self.panel.orderOut(nil)
+            self.isHiding = false
+        }
     }
 
     private func layoutPanel() {
@@ -108,7 +130,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     private func paste(_ item: ClipItem, plainText: Bool) {
         let target = previousApp
-        hide()
+        hide(animated: false)
         let service = pasteService
         service.write(item, plainText: plainText)
         Task { [weak self] in

@@ -163,8 +163,10 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - `spring` 交互动效（选中、切换分类、滚动定位）
 - `softSpring` 面板/浮卡入场
 - `quick` / `snappy` 反馈（悬停、按钮按下）
+- `exit` 面板收起（0.22s，比入场快但不至于看不见）
 - `ambient` 长时间循环（空状态光晕）
 - 原则：入场用"位移 12–30pt + 模糊 6–10pt + 透明度"，时长 0.25–0.45s，错峰 0.03s/项；退场比入场快一半。
+- 面板进出由 `PanelViewModel.presenceProgress`（0→1）驱动 SwiftUI 插值：窗口先上屏并以收起态渲染一帧，再切到 1；收起时先播退场，`0.20s` 后才 `orderOut`。粘贴路径用 `hide(animated: false)`，立刻让位给目标应用。
 
 **窗口与 AppKit 的边界**
 - 窗口级 alpha / frame 动画在应用非活跃、全屏 Space、后台上下文里可能整段不执行（表现为"面板打开但全透明"）。因此：窗口显隐只做"到位/收起"，所有观感动画交给 SwiftUI 内容层。

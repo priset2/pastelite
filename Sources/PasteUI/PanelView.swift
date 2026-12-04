@@ -7,6 +7,7 @@ public struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
     @FocusState private var searchFocused: Bool
     @State private var appeared = false
+    private var progress: Double { viewModel.presenceProgress }
     @Namespace private var chipNamespace
     @State private var isCreatingCategory = false
     @State private var newCategoryName = ""
@@ -79,12 +80,24 @@ public struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scaleEffect(appeared ? 1 : 0.965, anchor: .bottom)
-        .opacity(appeared ? 1 : 0)
-        .blur(radius: appeared ? 0 : 10)
+        // 弹出/收起：缩放 + 上浮 + 清晰度一起插值，窗口本身直接上屏
+        .scaleEffect(0.94 + 0.06 * progress, anchor: .bottom)
+        .offset(y: (1 - progress) * 26)
+        .opacity(min(1, progress * 1.9))
+        .blur(radius: (1 - progress) * 8)
+        .animation(progress > 0 ? Motion.reveal : Motion.exit, value: progress)
         .onAppear {
             searchFocused = true
-            withAnimation(Motion.softSpring) { appeared = true }
+            if progress > 0 { withAnimation(Motion.reveal) { appeared = true } }
+        }
+        .onChange(of: progress) { _, value in
+            if value > 0 {
+                withAnimation(Motion.reveal) { appeared = true }
+                searchFocused = true
+            } else {
+                appeared = false
+                searchFocused = false
+            }
         }
     }
 

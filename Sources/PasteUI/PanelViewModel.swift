@@ -143,6 +143,9 @@ public final class PanelViewModel: ObservableObject {
 
     private var justOpened = false
 
+    /// 面板出场进度：0 = 收起，1 = 完全展开。窗口本身直接上屏，观感由 SwiftUI 逐帧插值。
+    @Published public var presenceProgress: Double = 0
+
     /// 面板刚打开的这段时间里，列表不要跟随选中项滚动（否则会把位置拽到上次选中的卡片）
     @Published public private(set) var isOpening = false
 

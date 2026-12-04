@@ -171,6 +171,10 @@ enum Motion {
     static let spring = Animation.spring(response: 0.38, dampingFraction: 0.80)
     /// 面板、预览层这类大块进出
     static let softSpring = Animation.spring(response: 0.50, dampingFraction: 0.86)
+    /// 面板弹出：响应更快、透明度先到位，缩放/上浮随后收尾
+    static let reveal = Animation.spring(response: 0.36, dampingFraction: 0.84)
+    /// 面板收起：比入场快，但不能快到看不见
+    static let exit = Animation.spring(response: 0.22, dampingFraction: 0.95)
     /// 小控件（胶囊、开关、数值）
     static let quick = Animation.spring(response: 0.24, dampingFraction: 0.9)
     /// 胶囊选中态滑动
