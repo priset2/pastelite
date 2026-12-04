@@ -185,3 +185,14 @@
 - 边界：只在复制 / 粘贴两个入口生效，不影响同步、Agent 接口和复制卡片本身；规则禁用后立即失效，无需重启。
 - 测试：`Tests/PasteCoreTests/RuleTests.swift`（14 例）、`Tests/PasteInfraTests/RuleStoreTests.swift`（3 例）。
 - 下一步：把规则暴露到 Agent 接口 / MCP（`GET /v1/rules`、`rule_create`），以及「按正则改写」这类内容级动作。
+
+## 14. 粘贴栈（已实现）
+
+- 语义：先进先出的粘贴队列。`⌘S` 把选中卡片加入队尾，`⌘⇧S` 移出，`⌘↩` 粘贴队首并出栈；粘完自动轮到下一张。
+- 为什么只存 id：卡片内容已经在历史里，栈再存一份会产生双份数据和同步冲突；`stack.json` 只有 `clipID + addedAt`，历史删除后自动失效。
+- 失效保护：`PanelController` 粘贴失败（如辅助功能未授权）时调用 `handlePasteFailure` 把队首 `restore` 回去，不会因为按了一次快捷键丢卡片。
+- 容量 20，超出提示已满；栈重启后保留（本机队列，不参与 iCloud 同步）。
+- 入口：面板 `⌘S`/`⌘⇧S`/`⌘↩`、卡片右键「加入/移出粘贴栈」、分类条「粘贴栈 N」、右上角胶囊（含右键菜单：粘贴下一张 / 清空）、菜单栏「粘贴栈…」、`pastelite://filter?stack=1`。
+- 视觉：栈内卡片头部显示「栈 N」，胶囊与分类 chip 使用独立的青色（`Palette.stack`），不占用内容类型色。
+- 测试：`PasteCoreTests/PasteStackTests`（7）、`PasteInfraTests/StackStoreTests`（6）、`PasteUITests/PanelStackTests`（3）。
+- 下一步：把栈暴露到 Agent 接口 / MCP（`GET /v1/stack`、`stack_push`），以及「整栈一次粘贴成多段文本」。

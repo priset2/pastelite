@@ -22,5 +22,6 @@ let package = Package(
         .testTarget(name: "PasteCoreTests", dependencies: ["PasteCore"]),
         .testTarget(name: "PasteMCPKitTests", dependencies: ["PasteMCPKit"]),
         .testTarget(name: "PasteInfraTests", dependencies: ["PasteInfra", "PasteCore"]),
+        .testTarget(name: "PasteUITests", dependencies: ["PasteUI", "PasteInfra", "PasteCore"]),
     ]
 )

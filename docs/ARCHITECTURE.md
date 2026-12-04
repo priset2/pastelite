@@ -149,6 +149,14 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - `PasteUI/PanelViewModel`：`categories`、`selectedCategoryID`、`filteredEntries` 过滤、`toggle/create/deleteCategory`、`assignCategory(index:)`。
 - `PasteUI/PanelView`：`categoryBar` 胶囊条；`ClipCard` 用分类色作为卡片头部主色，右键「分类」多选。
 
+## 粘贴栈
+
+- `PasteCore/PasteStack.swift`：纯数据结构，先进先出，容量 20；只存 `clipID` + `addedAt`，不复制卡片内容，避免双份数据和同步冲突。
+- `PasteInfra/StackStore.swift`：`stack.json` 持久化，`push/popNext/restore/prune/clear`；损坏文件由 `JSONFileStore` 自动备份。
+- `PanelViewModel`：`stackItems` 按栈顺序从仓库解析（历史里删掉的自动跳过），`filter == .stack` 复用同一套筛选/搜索；`pendingStackRestoreID` 配合 `PanelController` 在粘贴失败时把队首放回去。
+- 入口：⌘S / ⌘⇧S、卡片右键、分类条「粘贴栈」、面板右上角胶囊、菜单栏「粘贴栈…」、`pastelite://filter?stack=1`。
+- 边界：栈是本机队列，不参与 iCloud 同步；卡片被删除时同步清理栈里的引用。
+
 ## 自动化规则
 
 - `PasteCore/AutomationRule.swift`：`RuleDirection`（复制时 / 粘贴时）、`RuleAction`（归入分类 / 转纯文本 / 去空白）、`AppTarget`（Bundle ID 精确 + 应用名模糊）、`RuleEngine` 纯函数执行器。

@@ -17,6 +17,10 @@ struct ClipCard: View {
     let onPin: () -> Void
     let onDelete: () -> Void
     var onAskAI: ((AIPromptTemplate) -> Void)? = nil
+    /// 在粘贴栈里的位置（1 起），不在栈里为 nil
+    var stackPosition: Int? = nil
+    var onAddToStack: (() -> Void)? = nil
+    var onRemoveFromStack: (() -> Void)? = nil
     /// 所属分类（决定卡片配色）
     var category: ClipCategory? = nil
     var allCategories: [ClipCategory] = []
@@ -48,6 +52,13 @@ struct ClipCard: View {
             if case .clip = entry {
                 Button("以纯文本粘贴") { onPastePlain() }
                 Button("复制") { onCopy() }
+                if stackPosition == nil {
+                    if let onAddToStack {
+                        Button("加入粘贴栈") { onAddToStack() }
+                    }
+                } else if let onRemoveFromStack {
+                    Button("移出粘贴栈") { onRemoveFromStack() }
+                }
             }
             Divider()
             if case .clip(let item) = entry, !allCategories.isEmpty, let onToggleCategory {
@@ -146,6 +157,13 @@ struct ClipCard: View {
                     if entry.isPinned {
                         Image(systemName: "pin.fill").font(.system(size: 11))
                             .transition(.scale.combined(with: .opacity))
+                    }
+                    if let stackPosition {
+                        Text("栈 \(stackPosition)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.white.opacity(0.24)))
                     }
                 }
                 .font(.system(size: 16, weight: .semibold))

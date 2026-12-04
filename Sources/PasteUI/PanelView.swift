@@ -97,6 +97,8 @@ public struct PanelView: View {
             } else {
                 appeared = false
                 searchFocused = false
+                isCreatingCategory = false
+                newCategoryName = ""
             }
         }
     }
@@ -115,6 +117,44 @@ public struct PanelView: View {
             hints
         }
         .padding(.vertical, 18)
+        .overlay(alignment: .topTrailing) {
+            if viewModel.stackCount > 0 {
+                stackPill
+                    .padding(.trailing, 30)
+                    .padding(.top, 2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.spring, value: viewModel.stackCount)
+    }
+
+    /// 粘贴栈入口：与搜索栏同高，只在栈非空时出现
+    private var stackPill: some View {
+        Button {
+            viewModel.select(.stack)
+            searchFocused = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("\(viewModel.stackCount)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Palette.stack)
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .liquidGlass(in: Capsule(), interactive: true,
+                         fallback: AnyShapeStyle(Palette.stack.opacity(0.12)))
+            .overlay(Capsule().strokeBorder(Palette.stack.opacity(0.32), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .help("粘贴栈：⌘↩ 粘贴下一张")
+        .contextMenu {
+            Button("粘贴下一张") { viewModel.pasteNextFromStack() }
+            Divider()
+            Button("清空粘贴栈", role: .destructive) { viewModel.clearStack() }
+        }
     }
 
     // MARK: - 搜索栏
@@ -195,6 +235,18 @@ public struct PanelView: View {
                     chip(title: "动作", color: Palette.action, symbol: "slider.horizontal.3",
                          isSelected: viewModel.filter == .actions) {
                         viewModel.select(.actions)
+                    }
+                }
+
+                if viewModel.stackCount > 0 {
+                    chip(title: "粘贴栈 \(viewModel.stackCount)", color: Palette.stack,
+                         symbol: "square.stack.3d.up.fill",
+                         isSelected: viewModel.filter == .stack) {
+                        viewModel.select(.stack)
+                    }
+                    .contextMenu {
+                        Button("粘贴下一张") { viewModel.pasteNextFromStack() }
+                        Button("清空粘贴栈", role: .destructive) { viewModel.clearStack() }
                     }
                 }
 
@@ -307,6 +359,13 @@ public struct PanelView: View {
                             onAskAI: { template in
                                 if case .clip(let item) = entry { viewModel.askAI(template, item: item) }
                             },
+                            stackPosition: viewModel.stackPosition(for: entry),
+                            onAddToStack: {
+                                viewModel.addToStack(entry)
+                            },
+                            onRemoveFromStack: {
+                                if case .clip(let item) = entry { viewModel.removeFromStack(item) }
+                            },
                             category: viewModel.category(for: entry),
                             allCategories: viewModel.categories,
                             onToggleCategory: { category in
@@ -344,7 +403,7 @@ public struct PanelView: View {
                                        center: .center, startRadius: 2, endRadius: 54)
                     )
                     .frame(width: 108, height: 108)
-                Image(systemName: viewModel.query.isEmpty ? "clipboard" : "magnifyingglass")
+                Image(systemName: emptySymbol)
                     .font(.system(size: 34, weight: .ultraLight))
                     .foregroundStyle(
                         LinearGradient(colors: [Color.accentColor.opacity(0.85), Color.accentColor.opacity(0.45)],
@@ -352,15 +411,31 @@ public struct PanelView: View {
                     )
                     .symbolRenderingMode(.hierarchical)
             }
-            Text(viewModel.query.isEmpty ? "还没有剪贴板记录" : "没有匹配的卡片")
+            Text(emptyTitle)
                 .font(.system(size: 16, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
-            Text(viewModel.query.isEmpty ? "复制任意内容后会出现在这里" : "换个关键词，或切换到「全部」")
+            Text(emptyHint)
                 .font(.system(size: 12.5))
                 .foregroundStyle(.tertiary)
         }
         .frame(width: 640, height: 256)
         .transition(.opacity.combined(with: .scale(scale: 0.98)))
+    }
+
+    private var emptySymbol: String {
+        if !viewModel.query.isEmpty { return "magnifyingglass" }
+        return viewModel.filter == .stack ? "square.stack.3d.up" : "clipboard"
+    }
+
+    private var emptyTitle: String {
+        if !viewModel.query.isEmpty { return "没有匹配的卡片" }
+        return viewModel.filter == .stack ? "粘贴栈是空的" : "还没有剪贴板记录"
+    }
+
+    private var emptyHint: String {
+        if !viewModel.query.isEmpty { return "换个关键词，或切换到「全部」" }
+        if viewModel.filter == .stack { return "选中卡片按 ⌘S 加入，⌘↩ 依次粘贴" }
+        return "复制任意内容后会出现在这里"
     }
 
     private var hints: some View {
@@ -370,6 +445,7 @@ public struct PanelView: View {
             hint("空格", "预览")
             hint("⌘⌫", "删除")
             hint("⌘1–9", "快速粘贴")
+            hint("⌘S", "加入粘贴栈")
             hint("⇧⌘1–9", "归类")
             hint("⌥⌘A", "AI 对话")
         }

@@ -65,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 container.panelViewModel.select(.kind(clipKind))
             } else if items?.first(where: { $0.name == "actions" }) != nil {
                 container.panelViewModel.select(.actions)
+            } else if items?.first(where: { $0.name == "stack" }) != nil {
+                container.panelViewModel.select(.stack)
             } else {
                 let id = items?.first { $0.name == "id" }?.value
                 container.panelViewModel.selectCategory(id?.isEmpty == true ? nil : id)
@@ -156,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "统计…", action: #selector(openStats), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "显示面板  \(container.settings.hotkey.displayString)", action: #selector(togglePanel), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "粘贴栈…", action: #selector(showStack), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "AI 对话  \(container.settings.aiHotkey.displayString)", action: #selector(showAI), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "清空历史记录", action: #selector(clearHistory), keyEquivalent: ""))
@@ -170,6 +173,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showMainWindow() {
         container.mainWindowController.show()
+    }
+
+    @objc private func showStack() {
+        container.panelController.show()
+        container.panelViewModel.select(.stack)
     }
 
     @objc private func togglePanel() {

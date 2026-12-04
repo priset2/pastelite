@@ -30,8 +30,11 @@ public final class PanelViewModel: ObservableObject {
     @Published public var filter: PanelFilter = .all
     @Published public var notice: String?
     @Published public private(set) var isExecuting = false
+    /// 从粘贴栈弹出后等待结果；失败时用来还原队首
+    public private(set) var pendingStackRestoreID: UUID?
 
     private let categoryStore: CategoryStore
+    public let stackStore: StackStore
     public let repository: HistoryRepository
     public let settings: AppSettings
     public let registry: ModuleRegistry
@@ -49,8 +52,9 @@ public final class PanelViewModel: ObservableObject {
     private var noticeTask: Task<Void, Never>?
 
     public init(repository: HistoryRepository, settings: AppSettings, registry: ModuleRegistry,
-                pasteService: PasteService, categoryStore: CategoryStore) {
+                pasteService: PasteService, categoryStore: CategoryStore, stackStore: StackStore) {
         self.categoryStore = categoryStore
+        self.stackStore = stackStore
         self.categories = categoryStore.load()
         self.repository = repository
         self.settings = settings
@@ -65,10 +69,16 @@ public final class PanelViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // 粘贴栈：卡片被删除后同步清理栈里的幽灵条目
+        stackStore.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
         repository.$items
             .combineLatest(repository.$actionCards)
-            .sink { [weak self] _, _ in
+            .sink { [weak self] items, _ in
                 guard let self else { return }
+                self.stackStore.prune(keeping: Set(items.map(\.id)))
                 let entries = self.filteredEntries
                 if self.justOpened, !entries.isEmpty {
                     // 刚打开时仓库可能还在加载，数据到位后重新定位到最新一张
@@ -118,6 +128,8 @@ public final class PanelViewModel: ObservableObject {
                 if case .clip = entry { return false }
                 return true
             }
+        case .stack:
+            base = stackItems.map { CardEntry.clip($0) }
         case .custom(let id):
             base = base.filter { entry in
                 guard case .clip(let item) = entry else { return false }
@@ -281,6 +293,68 @@ public final class PanelViewModel: ObservableObject {
         showNotice("已复制")
     }
 
+    // MARK: - 粘贴栈
+
+    /// 按入栈顺序解析出卡片；历史里已删除的会自动跳过
+    public var stackItems: [ClipItem] {
+        let byID = Dictionary(uniqueKeysWithValues: repository.items.map { ($0.id, $0) })
+        return stackStore.stack.entries.compactMap { byID[$0.clipID] }
+    }
+
+    public var stackCount: Int { stackItems.count }
+
+    public func stackPosition(for entry: CardEntry) -> Int? {
+        guard case .clip(let item) = entry else { return nil }
+        return stackStore.stack.position(of: item.id)
+    }
+
+    public func addToStack(_ entry: CardEntry) {
+        guard case .clip(let item) = entry else {
+            showNotice("只有内容卡片能加入粘贴栈")
+            return
+        }
+        switch stackStore.push(item.id) {
+        case .added(let position):
+            showNotice("已加入粘贴栈 · 第 \(position) 张")
+        case .duplicate(let position):
+            showNotice("已在粘贴栈第 \(position) 张")
+        case .full:
+            showNotice("粘贴栈已满（\(PasteStack.defaultCapacity) 张）")
+        }
+    }
+
+    public func removeFromStack(_ item: ClipItem) {
+        stackStore.remove(item.id)
+        showNotice("已移出粘贴栈")
+    }
+
+    public func clearStack() {
+        stackStore.clear()
+        if filter == .stack { filter = .all }
+        showNotice("已清空粘贴栈")
+    }
+
+    /// 粘贴栈：取出队首并粘贴，粘完即出栈；失败时由 PasteController 还原
+    public func pasteNextFromStack() {
+        guard let item = stackItems.first else {
+            showNotice("粘贴栈是空的，选中卡片按 ⌘S 加入")
+            return
+        }
+        pendingStackRestoreID = item.id
+        stackStore.popNext()
+        onPaste?(item, false)
+    }
+
+    public func pasteSucceeded() {
+        pendingStackRestoreID = nil
+    }
+
+    public func handlePasteFailure(_ error: Error) {
+        if let id = pendingStackRestoreID { stackStore.restore(id) }
+        pendingStackRestoreID = nil
+        onError?(error)
+    }
+
     // MARK: - 分类
 
     public func category(for entry: CardEntry) -> ClipCategory? {
@@ -366,6 +440,8 @@ public final class PanelViewModel: ObservableObject {
             return repository.items.filter { $0.kind == kind }.count
         case .actions:
             return repository.actionCards.count
+        case .stack:
+            return stackItems.count
         case .custom(let id):
             return repository.items.filter { $0.categoryList.contains(id) }.count
         }
@@ -458,7 +534,9 @@ public final class PanelViewModel: ObservableObject {
     public func delete(_ entry: CardEntry) {
         if previewEntry?.id == entry.id { previewEntry = nil }
         switch entry {
-        case .clip(let item): repository.remove(item)
+        case .clip(let item):
+            stackStore.remove(item.id)
+            repository.remove(item)
         case .actionCard(let card, _): repository.removeAction(card)
         case .actionTemplate: break
         }
@@ -508,7 +586,20 @@ public final class PanelViewModel: ObservableObject {
             moveSelection(-1)
             return true
         case kVK_Return, kVK_ANSI_KeypadEnter:
+            if command {
+                pasteNextFromStack()
+                return true
+            }
             if previewEntry != nil { confirmPreview() } else { activateSelected() }
+            return true
+        case kVK_ANSI_S:
+            guard command else { return false }
+            guard let entry = selectedEntry else { return true }
+            if flags.contains(.shift) {
+                if case .clip(let item) = entry { removeFromStack(item) }
+            } else {
+                addToStack(entry)
+            }
             return true
         case kVK_Space:
             guard !command, query.isEmpty else { return false }

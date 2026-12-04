@@ -12,6 +12,7 @@ final class AppContainer {
     let imageStore: ImageStore
     let categoryStore: CategoryStore
     let ruleStore: RuleStore
+    let stackStore: StackStore
     let historyStore: HistoryPersisting
     let actionStore: ActionCardPersisting
     let repository: HistoryRepository
@@ -32,6 +33,7 @@ final class AppContainer {
         imageStore = ImageStore(directory: AppPaths.images)
         let categories = CategoryStore(directory: support)
         categoryStore = categories
+        stackStore = StackStore(directory: support)
         ruleStore = RuleStore(directory: support) { name, colorHex in
             var all = categories.load()
             if let existing = all.first(where: { $0.name == name }) { return existing.id }
@@ -136,7 +138,7 @@ final class AppContainer {
     private(set) lazy var panelViewModel: PanelViewModel = {
         let viewModel = PanelViewModel(
             repository: repository, settings: settings, registry: registry,
-            pasteService: pasteService, categoryStore: categoryStore
+            pasteService: pasteService, categoryStore: categoryStore, stackStore: stackStore
         )
         viewModel.onOpenAIChat = { [weak self] in self?.aiChatController.show() }
         viewModel.onAskAI = { [weak self] template, content in

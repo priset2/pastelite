@@ -29,6 +29,9 @@ enum Palette {
     /// AI 助手品牌色
     static let ai = Color(red: 0.46, green: 0.38, blue: 0.96)
 
+    /// 粘贴栈（排队待粘的一组卡片）
+    static let stack = Color(red: 0.24, green: 0.68, blue: 0.82)
+
     static func symbol(for kind: ClipKind) -> String {
         switch kind {
         case .text: return "text.alignleft"

@@ -144,8 +144,10 @@ public final class PanelController: NSObject, NSWindowDelegate {
         Task { [weak self] in
             do {
                 try await service.paste(into: target)
+                self?.viewModel.pasteSucceeded()
             } catch {
-                self?.showError(error)
+                // 粘贴栈弹出的队首在失败时放回去，避免"按了 ⌘↩ 却丢一张"
+                self?.viewModel.handlePasteFailure(error)
             }
         }
     }
