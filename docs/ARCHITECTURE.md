@@ -148,3 +148,27 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - `PasteInfra/CategoryStore.swift`：`categories.json` 读写；`HistoryRepository.setCategories` 负责改归属并去抖落盘。
 - `PasteUI/PanelViewModel`：`categories`、`selectedCategoryID`、`filteredEntries` 过滤、`toggle/create/deleteCategory`、`assignCategory(index:)`。
 - `PasteUI/PanelView`：`categoryBar` 胶囊条；`ClipCard` 用分类色作为卡片头部主色，右键「分类」多选。
+
+## 视觉与动效约定（高级感基线）
+
+改动 UI 时沿用下面这组约定，避免每轮各写一套。
+
+**层级（elevation）**
+- 底面：`liquidGlass` + 面板 0.8pt 渐变描边（上亮下暗），承载"实体玻璃"。
+- 卡片：常态一层贴地阴影（radius 2–3, y 1）+ 悬停/选中一层扩散阴影（radius 14–18, y 6）；阴影颜色用 `black.opacity(0.06~0.10)`，不要纯黑。
+- 高光：卡片内描边 1pt `white.opacity(0.16~0.22)`，只在顶部亮起（`edgeLight`），模拟玻璃边缘折射。
+- 选中：抬升 8–12pt + 轻微放大（1.02–1.04）+ 细环，不要用粗描边或强色块。
+
+**动效（`Motion` 令牌，见 Theme.swift）**
+- `spring` 交互动效（选中、切换分类、滚动定位）
+- `softSpring` 面板/浮卡入场
+- `quick` / `snappy` 反馈（悬停、按钮按下）
+- `ambient` 长时间循环（空状态光晕）
+- 原则：入场用"位移 12–30pt + 模糊 6–10pt + 透明度"，时长 0.25–0.45s，错峰 0.03s/项；退场比入场快一半。
+
+**窗口与 AppKit 的边界**
+- 窗口级 alpha / frame 动画在应用非活跃、全屏 Space、后台上下文里可能整段不执行（表现为"面板打开但全透明"）。因此：窗口显隐只做"到位/收起"，所有观感动画交给 SwiftUI 内容层。
+- 焦点相关逻辑（失焦收起）必须用时间守卫（`shownAt` + 0.35s），否则弹起瞬间会自我关闭。
+
+**设置窗口**
+- 用侧栏（`List(selection:)` + `.listStyle(.sidebar)`）+ 右侧 `Form` 的分栏结构，不用 `TabView`：模块变多时标签会挤成一排，侧栏可以一直加。
