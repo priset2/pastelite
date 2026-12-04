@@ -9,7 +9,9 @@ import PasteInfra
 /// 设置窗口状态
 @MainActor
 public final class SettingsViewModel: ObservableObject {
-    @Published public var isRecording = false
+    public enum RecordingTarget { case panel, ai }
+    @Published public var recordingTarget: RecordingTarget?
+    public var isRecording: Bool { recordingTarget != nil }
     @Published public var errorMessage: String?
     @Published public var accessibilityGranted = AXIsProcessTrusted()
 
@@ -17,15 +19,17 @@ public final class SettingsViewModel: ObservableObject {
     public let repository: HistoryRepository
     public let registry: ModuleRegistry
     public let sync: ICloudSyncService?
+    public let ai: AIChatViewModel?
 
     private var monitor: Any?
 
     public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry,
-                sync: ICloudSyncService? = nil) {
+                sync: ICloudSyncService? = nil, ai: AIChatViewModel? = nil) {
         self.settings = settings
         self.repository = repository
         self.registry = registry
         self.sync = sync
+        self.ai = ai
     }
 
     public var appVersion: String {
@@ -35,12 +39,12 @@ public final class SettingsViewModel: ObservableObject {
 
     // MARK: - 快捷键录制
 
-    public func startRecording() {
+    public func startRecording(target: RecordingTarget = .panel) {
         stopRecording()
-        isRecording = true
+        recordingTarget = target
         errorMessage = nil
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isRecording else { return event }
+            guard let self, let target = self.recordingTarget else { return event }
             if event.keyCode == kVK_Escape {
                 self.stopRecording()
                 return nil
@@ -56,7 +60,10 @@ public final class SettingsViewModel: ObservableObject {
                 self.errorMessage = "请至少搭配 ⌘ / ⌥ / ⌃ 中的一个修饰键"
                 return nil
             }
-            self.settings.hotkey = hotkey
+            switch target {
+            case .panel: self.settings.hotkey = hotkey
+            case .ai: self.settings.aiHotkey = hotkey
+            }
             self.stopRecording()
             return nil
         }
@@ -67,7 +74,7 @@ public final class SettingsViewModel: ObservableObject {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
         }
-        isRecording = false
+        recordingTarget = nil
     }
 
     // MARK: - 权限

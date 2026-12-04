@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import PasteUI
 
 @main
@@ -7,7 +8,8 @@ struct PasteLiteApp: App {
 
     var body: some Scene {
         Settings {
-            SettingsView(viewModel: appDelegate.makeSettingsViewModel())
+            SettingsView(viewModel: appDelegate.makeSettingsViewModel(),
+                         router: appDelegate.settingsRouter)
         }
     }
 }
@@ -15,5 +17,9 @@ struct PasteLiteApp: App {
 extension AppDelegate {
     func makeSettingsViewModel() -> SettingsViewModel {
         container.settingsViewModel
+    }
+
+    var settingsRouter: SettingsRouter {
+        container.settingsRouter
     }
 }

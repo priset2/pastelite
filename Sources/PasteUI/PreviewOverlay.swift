@@ -3,11 +3,12 @@ import SwiftUI
 import PasteCore
 import PasteInfra
 
-/// 预览层：内容卡片显示全文 / 大图；动作卡片提供滑块调整后执行
+/// 预览层：内容卡片显示全文 / 大图；动作卡片提供滑块、开关、选项调整后执行
 struct PreviewOverlay: View {
     let entry: CardEntry
-    @Binding var value: Double
+    @Binding var value: ActionValue
     let isExecuting: Bool
+    let isPendingConfirmation: Bool
     let onClose: () -> Void
     let onConfirm: () -> Void
     let onCopy: () -> Void
@@ -24,7 +25,8 @@ struct PreviewOverlay: View {
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .liquidGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous),
-                     fallback: AnyShapeStyle(.regularMaterial))
+                     tint: Color(nsColor: .windowBackgroundColor).opacity(0.88),
+                     fallback: AnyShapeStyle(.thickMaterial))
         .padding(14)
         .shadow(color: .black.opacity(0.18), radius: 24, y: 8)
     }
@@ -65,34 +67,7 @@ struct PreviewOverlay: View {
             ClipPreviewContent(item: item)
 
         case .actionTemplate(let def), .actionCard(_, let def):
-            if let parameter = def.parameter {
-                VStack(spacing: 18) {
-                    Image(systemName: def.symbol)
-                        .font(.system(size: 48, weight: .light))
-                        .foregroundStyle(accent)
-                    Text(parameter.formatted(value))
-                        .font(.system(size: 40, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    Slider(value: Binding(get: { value }, set: { v in withAnimation(Motion.quick) { value = v } }),
-                           in: parameter.minValue...parameter.maxValue, step: parameter.step) {
-                        Text(parameter.name)
-                    }
-                    .frame(maxWidth: 420)
-                    Text("回车或点击「执行」即以该值应用，并记录到历史")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                VStack(spacing: 14) {
-                    Image(systemName: def.symbol)
-                        .font(.system(size: 48, weight: .light))
-                        .foregroundStyle(accent)
-                    Text("点击「执行」立即应用").foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            ActionPreviewContent(definition: def, value: $value, accent: accent)
         }
     }
 
@@ -104,8 +79,7 @@ struct PreviewOverlay: View {
                 Text(item.footer).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer()
-            if case .actionTemplate = entry {
-            } else if case .clip = entry {
+            if case .clip = entry {
                 Button("删除", role: .destructive) { onDelete() }
                 Button("复制") { onCopy() }
                 Button("粘贴") { onConfirm() }
@@ -113,10 +87,138 @@ struct PreviewOverlay: View {
                     .keyboardShortcut(.defaultAction)
             } else {
                 Button("删除", role: .destructive) { onDelete() }
-                Button("执行") { onConfirm() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isExecuting)
+                if let def = entry.definition, def.isDestructive {
+                    Button(isPendingConfirmation ? "再次确认" : "执行") { onConfirm() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .disabled(isExecuting)
+                } else {
+                    Button("执行") { onConfirm() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isExecuting)
+                }
             }
+        }
+    }
+}
+
+
+// MARK: - 动作预览
+
+/// 动作卡片的调整区：数值滑块 / 大开关 / 选项网格
+private struct ActionPreviewContent: View {
+    let definition: ActionDefinition
+    @Binding var value: ActionValue
+    let accent: Color
+
+    var body: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                Circle().fill(accent.opacity(0.14)).frame(width: 96, height: 96)
+                Image(systemName: definition.symbol)
+                    .font(.system(size: 42, weight: .light))
+                    .foregroundStyle(accent)
+                    .breatheSymbol(isActive: true)
+            }
+
+            if let parameter = definition.parameter {
+                switch parameter.kind {
+                case .number: numberBody(parameter)
+                case .toggle: toggleBody(parameter)
+                case .choice: choiceBody(parameter)
+                }
+            } else {
+                Text("点击「执行」立即应用")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let hint = definition.hint {
+                Label(hint, systemImage: "info.circle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: 数值
+
+    private func numberBody(_ parameter: ActionParameter) -> some View {
+        VStack(spacing: 14) {
+            Text(parameter.text(value))
+                .font(.system(size: 44, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(Motion.quick, value: value)
+            Slider(
+                value: Binding(
+                    get: { min(max(value.numberValue ?? parameter.numberDefault, parameter.minValue), parameter.maxValue) },
+                    set: { v in withAnimation(Motion.quick) { value = .number(v) } }
+                ),
+                in: parameter.minValue...parameter.maxValue,
+                step: parameter.step
+            ) {
+                Text(parameter.name)
+            } minimumValueLabel: {
+                Text(parameter.text(.number(parameter.minValue))).font(.system(size: 11)).foregroundStyle(.secondary)
+            } maximumValueLabel: {
+                Text(parameter.text(.number(parameter.maxValue))).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: 440)
+        }
+    }
+
+    // MARK: 开关
+
+    private func toggleBody(_ parameter: ActionParameter) -> some View {
+        VStack(spacing: 12) {
+            Text(parameter.text(value))
+                .font(.system(size: 26, weight: .semibold, design: .rounded))
+                .contentTransition(.numericText())
+            Toggle("", isOn: Binding(
+                get: { value.boolValue ?? parameter.boolDefault },
+                set: { on in withAnimation(Motion.quick) { value = .toggle(on) } }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.large)
+            .tint(accent)
+        }
+    }
+
+    // MARK: 选项
+
+    private func choiceBody(_ parameter: ActionParameter) -> some View {
+        VStack(spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)], spacing: 8) {
+                ForEach(parameter.options) { option in
+                    let selected = (value.choiceValue ?? parameter.choiceDefault) == option.id
+                    Button {
+                        withAnimation(Motion.quick) { value = .choice(option.id) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                            if let detail = option.detail {
+                                Text(detail).font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(selected ? accent.opacity(0.18) : Color.primary.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(selected ? accent.opacity(0.65) : .clear, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: 460)
         }
     }
 }

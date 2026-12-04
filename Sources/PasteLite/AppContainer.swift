@@ -20,6 +20,8 @@ final class AppContainer {
     let registry: ModuleRegistry
     let tombstoneStore: TombstoneStore
     let syncService: ICloudSyncService
+    let aiStore: AISettingsStore
+    let settingsRouter = SettingsRouter()
     private var cancellables = Set<AnyCancellable>()
 
     init() {
@@ -36,10 +38,23 @@ final class AppContainer {
         hotkeyManager = HotkeyManager()
         factory = ClipItemFactory(imageStore: imageStore)
         registry = ModuleRegistry()
+        aiStore = AISettingsStore()
 
         // 功能模块注册处：新模块在这里加一行
-        registry.register(SystemActionsModule())
+        registry.register(AppearanceModule())
+        registry.register(AudioModule())
+        registry.register(PowerModule())
+        registry.register(StorageModule())
+        registry.register(ConnectivityModule())
+        registry.register(SystemSettingsModule())
         syncService = ICloudSyncService(settings: settings, repository: repository, imageStore: imageStore, factory: factory)
+
+        // AI 卡片模块：执行时打开对话窗口（在主线程）
+        registry.register(AIChatModule { [weak self] template, content in
+            Task { @MainActor in
+                self?.aiChatController.show(template: template, content: content)
+            }
+        })
 
         pasteService.onWrite = { [watcher] in watcher.sync() }
 
@@ -52,16 +67,42 @@ final class AppContainer {
 
     // MARK: - 面板
 
-    private(set) lazy var panelViewModel: PanelViewModel = PanelViewModel(
-        repository: repository, settings: settings, registry: registry, pasteService: pasteService
-    )
+    private(set) lazy var panelViewModel: PanelViewModel = {
+        let viewModel = PanelViewModel(
+            repository: repository, settings: settings, registry: registry, pasteService: pasteService
+        )
+        viewModel.onOpenAIChat = { [weak self] in self?.aiChatController.show() }
+        viewModel.onAskAI = { [weak self] template, content in
+            self?.aiChatController.show(template: template, content: content)
+        }
+        return viewModel
+    }()
     private(set) lazy var panelController: PanelController = PanelController(
         viewModel: panelViewModel, pasteService: pasteService
     )
 
+    // MARK: - AI
+
+    private(set) lazy var aiChatViewModel: AIChatViewModel = {
+        let viewModel = AIChatViewModel(store: aiStore)
+        viewModel.onOpenSettings = { [weak self] in
+            self?.aiChatController.hide()
+            self?.settingsWindow.show(tab: .ai)
+        }
+        return viewModel
+    }()
+    private(set) lazy var aiChatController: AIChatController = AIChatController(
+        viewModel: aiChatViewModel, settings: settings
+    )
+
     // MARK: - 设置
 
-    lazy var settingsViewModel = SettingsViewModel(settings: settings, repository: repository, registry: registry, sync: syncService)
+    lazy var settingsViewModel = SettingsViewModel(
+        settings: settings, repository: repository, registry: registry,
+        sync: syncService, ai: aiChatViewModel
+    )
+
+    lazy var settingsWindow = SettingsWindowController(viewModel: settingsViewModel, router: settingsRouter)
 
     // MARK: - 主界面
 
@@ -71,7 +112,9 @@ final class AppContainer {
         vm.openSettings = { [weak self] in self?.onOpenSettings?() }
         return vm
     }()
-    private(set) lazy var mainWindowController = MainWindowController(content: HomeView(viewModel: homeViewModel))
+    private(set) lazy var mainWindowController = MainWindowController(
+        content: HomeView(viewModel: homeViewModel), settings: settings
+    )
 
     /// 由 AppDelegate 注入：打开「设置」窗口
     var onOpenSettings: (() -> Void)?

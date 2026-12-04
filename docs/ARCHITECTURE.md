@@ -130,3 +130,14 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 | 纯文本粘贴 | `PasteService.write(_:plainText:)` 已预留 |
 | 多设备同步 | 在 Infra 新增 `SyncService`，监听 `HistoryRepository` 变化 |
 | 片段 / 板块 | UI 新增 `SnippetProvider` 协议，卡片流按 section 合并渲染 |
+
+## AI 对话分层
+
+- `PasteCore/AIChat.swift`：纯逻辑。`AIProvider`（默认地址/模型/是否要 Key）、`AIConfiguration`、`AIChatMessage`、`AIPromptTemplate`、`AIRequestBuilder`（endpoint 补全、请求体、SSE 解析）、`AIChatStreamParser`。
+- `PasteInfra/KeychainStore.swift`、`AIClient.swift`：`URLSession.bytes(for:)` 流式读取、非 2xx 错误体映射中文、`AIConfigurationStore`（`ai.json` + 锁）、`AISettingsStore`（配置 + 钥匙串薄封装）。
+- `PasteUI/AIChatViewModel.swift`、`AIChatView.swift`、`AIChatController.swift`：会话状态、气泡渲染、NSPanel 容器与 `AIChatModule`。
+- 入口与装配都在 `AppContainer`：热键、状态栏菜单、面板胶囊、卡片右键菜单共用同一个 `AIChatViewModel`。
+
+## 屏幕定位（`ScreenTargeting`）
+
+`PasteInfo` 层不需要感知屏幕；`PasteUI/ScreenTargeting.swift` 提供 `screen(preferredName:)`、`center(_:preferredName:)`、`bottomCenter(...)`。所有窗口（面板、AI、设置、主界面）都从这里取 rect，`AppSettings.preferredScreenName` 为空时跟随鼠标。

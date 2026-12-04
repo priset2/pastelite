@@ -26,6 +26,7 @@ public struct PanelView: View {
                     entry: entry,
                     value: $viewModel.previewValue,
                     isExecuting: viewModel.isExecuting,
+                    isPendingConfirmation: viewModel.pendingDestructiveID == entry.definition?.id,
                     onClose: { viewModel.closePreview() },
                     onConfirm: { viewModel.confirmPreview() },
                     onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
@@ -59,10 +60,11 @@ public struct PanelView: View {
 
     private var content: some View {
         VStack(spacing: 10) {
-            HStack {
-                Spacer()
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
                 searchBar
-                Spacer()
+                aiEntryButton
+                Spacer(minLength: 0)
             }
             cards
             hints
@@ -98,6 +100,23 @@ public struct PanelView: View {
         .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
     }
 
+    private var aiEntryButton: some View {
+        Button {
+            viewModel.openAIChat()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold))
+                Text("AI").font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(Palette.ai)
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+        }
+        .buttonStyle(.plain)
+        .help("AI 对话（⌥⌘A）")
+    }
+
     // MARK: - 卡片流
 
     private var cards: some View {
@@ -111,6 +130,7 @@ public struct PanelView: View {
                     ForEach(Array(viewModel.filteredEntries.enumerated()), id: \.element.id) { index, entry in
                         ClipCard(
                             entry: entry,
+                            state: viewModel.state(for: entry),
                             index: index,
                             isSelected: viewModel.selection == entry.id,
                             onHover: { viewModel.select(entry.id) },
@@ -119,7 +139,10 @@ public struct PanelView: View {
                             onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
                             onPastePlain: { if case .clip(let item) = entry { viewModel.paste(item, plainText: true) } },
                             onPin: { viewModel.togglePin(entry) },
-                            onDelete: { viewModel.delete(entry) }
+                            onDelete: { viewModel.delete(entry) },
+                            onAskAI: { template in
+                                if case .clip(let item) = entry { viewModel.askAI(template, item: item) }
+                            }
                         )
                         .id(entry.id)
                         .transition(.asymmetric(
@@ -162,6 +185,7 @@ public struct PanelView: View {
             hint("空格", "预览")
             hint("⌘⌫", "删除")
             hint("⌘1–9", "快速粘贴")
+            hint("⌥⌘A", "AI 对话")
         }
     }
 

@@ -8,6 +8,23 @@
 	<string>PasteLite</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.pastelite.app</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>PasteLite 用「蓝牙」卡片显示开关状态并切换蓝牙。</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>PasteLite 用「蓝牙」卡片显示开关状态并切换蓝牙。</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>执行系统卡片（如清空废纸篓、锁定屏幕）时需要发送 AppleScript 指令。</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.pastelite.app.url</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pastelite</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

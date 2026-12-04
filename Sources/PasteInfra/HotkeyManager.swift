@@ -9,12 +9,16 @@ public final class HotkeyManager {
         let chars: [UInt8] = [0x50, 0x4C, 0x54, 0x58]
         return OSType(chars[0]) << 24 | OSType(chars[1]) << 16 | OSType(chars[2]) << 8 | OSType(chars[3])
     }()
-    private static let hotkeyID = UInt32(1)
+    /// 面板与 AI 对话各占一个 ID
+    public enum ID {
+        public static let panel = UInt32(1)
+        public static let ai = UInt32(2)
+    }
 
     private var handlerRef: EventHandlerRef?
-    private var hotkeyRef: EventHotKeyRef?
-    private var action: (() -> Void)?
-    public private(set) var currentHotkey: Hotkey?
+    private var hotkeyRefs: [UInt32: EventHotKeyRef] = [:]
+    private var actions: [UInt32: () -> Void] = [:]
+    private var hotkeys: [UInt32: Hotkey] = [:]
 
     public init() {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -24,11 +28,11 @@ public final class HotkeyManager {
             var id = EventHotKeyID()
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
                                            MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard status == noErr, id.signature == HotkeyManager.signature, id.id == HotkeyManager.hotkeyID else {
+            guard status == noErr, id.signature == HotkeyManager.signature else {
                 return OSStatus(eventNotHandledErr)
             }
             let manager = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-            manager.dispatch()
+            manager.dispatch(id.id)
             return noErr
         }, 1, &eventType, userData, &handlerRef)
     }
@@ -38,34 +42,41 @@ public final class HotkeyManager {
         if let handlerRef { RemoveEventHandler(handlerRef) }
     }
 
-    /// 注册（替换）热键。返回 false 表示该组合已被其他应用占用。
+    /// 注册（替换）某个 ID 的热键。返回 false 表示该组合已被其他应用占用。
     @discardableResult
-    public func register(_ hotkey: Hotkey, action: @escaping () -> Void) -> Bool {
-        unregister()
+    public func register(_ hotkey: Hotkey, id: UInt32 = ID.panel,
+                         action: @escaping () -> Void) -> Bool {
+        unregister(id: id)
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(UInt32(hotkey.keyCode), UInt32(hotkey.modifiers),
-                                        EventHotKeyID(signature: Self.signature, id: Self.hotkeyID),
+                                        EventHotKeyID(signature: Self.signature, id: id),
                                         GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else {
             Log.app.error("注册热键 \(hotkey.displayString, privacy: .public) 失败: \(status, privacy: .public)")
             return false
         }
-        hotkeyRef = ref
-        currentHotkey = hotkey
-        self.action = action
+        hotkeyRefs[id] = ref
+        hotkeys[id] = hotkey
+        actions[id] = action
         return true
     }
 
-    public func unregister() {
-        if let hotkeyRef {
-            UnregisterEventHotKey(hotkeyRef)
-            self.hotkeyRef = nil
+    public func hotkey(for id: UInt32) -> Hotkey? { hotkeys[id] }
+
+    public func unregister(id: UInt32) {
+        if let ref = hotkeyRefs.removeValue(forKey: id) {
+            UnregisterEventHotKey(ref)
         }
-        action = nil
+        actions[id] = nil
+        hotkeys[id] = nil
     }
 
-    private func dispatch() {
-        let action = self.action
+    public func unregister() {
+        for id in Array(hotkeyRefs.keys) { unregister(id: id) }
+    }
+
+    private func dispatch(_ id: UInt32) {
+        let action = actions[id]
         DispatchQueue.main.async { action?() }
     }
 }

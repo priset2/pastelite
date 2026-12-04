@@ -1,12 +1,15 @@
 import AppKit
 import SwiftUI
+import PasteInfra
 
 /// 主界面窗口（普通标题栏窗口，可关闭、可最小化）
 @MainActor
 public final class MainWindowController {
     private let window: NSWindow
+    private let settings: AppSettings?
 
-    public init<Content: View>(content: Content, title: String = "PasteLite") {
+    public init<Content: View>(content: Content, title: String = "PasteLite", settings: AppSettings? = nil) {
+        self.settings = settings
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 680, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -21,14 +24,14 @@ public final class MainWindowController {
         let hosting = NSHostingView(rootView: content.ignoresSafeArea(.container, edges: .top))
         hosting.sizingOptions = []
         window.contentView = hosting
-        window.center()
+        ScreenTargeting.center(window, preferredName: settings?.preferredScreenName)
     }
 
     public var isVisible: Bool { window.isVisible }
 
     public func show() {
         if !window.isVisible {
-            window.center()
+            ScreenTargeting.center(window, preferredName: settings?.preferredScreenName)
             window.alphaValue = 0
             window.makeKeyAndOrderFront(nil)
             NSAnimationContext.runAnimationGroup { context in

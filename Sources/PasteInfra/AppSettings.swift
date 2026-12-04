@@ -19,6 +19,12 @@ public struct Hotkey: Codable, Hashable, Sendable {
         modifiers: UInt32(cmdKey | shiftKey)
     )
 
+    /// AI 对话默认 ⌥⌘A
+    public static let defaultAI = Hotkey(
+        keyCode: UInt32(kVK_ANSI_A),
+        modifiers: UInt32(cmdKey | optionKey)
+    )
+
     /// 修饰键符号（⌃⌥⇧⌘），纯函数
     public var modifierString: String {
         var result = ""
@@ -44,6 +50,8 @@ public struct Hotkey: Codable, Hashable, Sendable {
 public final class AppSettings: ObservableObject {
     private enum Keys {
         static let hotkey = "hotkey"
+        static let aiHotkey = "aiHotkey"
+        static let preferredScreen = "preferredScreen"
         static let historyLimit = "historyLimit"
         static let launchAtLogin = "launchAtLogin"
         static let excludedApps = "excludedApps"
@@ -78,8 +86,22 @@ public final class AppSettings: ObservableObject {
     @Published public var syncEnabled: Bool {
         didSet { defaults.set(syncEnabled, forKey: Keys.syncEnabled) }
     }
+    /// 窗口固定显示在哪块屏幕；空 = 跟随鼠标
+    @Published public var preferredScreenName: String {
+        didSet { defaults.set(preferredScreenName, forKey: Keys.preferredScreen) }
+    }
+
+    /// AI 对话热键
+    @Published public var aiHotkey: Hotkey {
+        didSet {
+            defaults.set(try? JSONEncoder().encode(aiHotkey), forKey: Keys.aiHotkey)
+            if oldValue != aiHotkey { onAIHotkeyChanged?(aiHotkey) }
+        }
+    }
+
     /// 热键变化时回调，由 AppDelegate 重新注册
     public var onHotkeyChanged: ((Hotkey) -> Void)?
+    public var onAIHotkeyChanged: ((Hotkey) -> Void)?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -87,6 +109,13 @@ public final class AppSettings: ObservableObject {
             self.hotkey = hotkey
         } else {
             self.hotkey = .default
+        }
+        self.preferredScreenName = defaults.string(forKey: Keys.preferredScreen) ?? ""
+        if let data = defaults.data(forKey: Keys.aiHotkey),
+           let hotkey = try? JSONDecoder().decode(Hotkey.self, from: data), hotkey.isValid {
+            self.aiHotkey = hotkey
+        } else {
+            self.aiHotkey = .defaultAI
         }
         let storedLimit = defaults.integer(forKey: Keys.historyLimit)
         self.historyLimit = storedLimit > 0 ? storedLimit : 500

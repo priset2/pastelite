@@ -5,29 +5,45 @@ import PasteInfra
 
 public struct SettingsView: View {
     @ObservedObject var viewModel: SettingsViewModel
+    @ObservedObject var router: SettingsRouter
+    @ObservedObject private var settings: AppSettings
 
-    public init(viewModel: SettingsViewModel) {
+    public init(viewModel: SettingsViewModel, router: SettingsRouter) {
         self.viewModel = viewModel
+        self.router = router
+        self.settings = viewModel.settings
     }
 
     public var body: some View {
-        TabView {
+        TabView(selection: $router.tab) {
             GeneralTab(viewModel: viewModel)
                 .tabItem { Label("通用", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
             HotkeyTab(viewModel: viewModel)
                 .tabItem { Label("快捷键", systemImage: "keyboard") }
+                .tag(SettingsTab.hotkey)
+            if let ai = viewModel.ai {
+                AITab(ai: ai, settingsViewModel: viewModel)
+                    .tabItem { Label("AI", systemImage: "sparkles") }
+                    .tag(SettingsTab.ai)
+            }
             PrivacyTab(viewModel: viewModel)
                 .tabItem { Label("隐私", systemImage: "hand.raised") }
+                .tag(SettingsTab.privacy)
             if let sync = viewModel.sync {
                 SyncTab(viewModel: viewModel, sync: sync)
                     .tabItem { Label("同步", systemImage: "icloud") }
+                    .tag(SettingsTab.sync)
             }
             ModulesTab(viewModel: viewModel)
                 .tabItem { Label("模块", systemImage: "puzzlepiece.extension") }
+                .tag(SettingsTab.modules)
             AboutTab(viewModel: viewModel)
                 .tabItem { Label("关于", systemImage: "info.circle") }
+                .tag(SettingsTab.about)
         }
-        .frame(width: 520, height: 440)
+        .padding(.top, 14)
+        .frame(width: 560, height: 580)
     }
 }
 
@@ -49,6 +65,19 @@ private struct GeneralTab: View {
                 Toggle("登录时自动启动 PasteLite", isOn: $settings.launchAtLogin)
             } header: {
                 Text("启动")
+            }
+
+            Section {
+                Picker("窗口显示在", selection: $settings.preferredScreenName) {
+                    Text("跟随鼠标").tag("")
+                    ForEach(NSScreen.screens, id: \.localizedName) { screen in
+                        Text(screen.localizedName).tag(screen.localizedName)
+                    }
+                }
+                Text("面板、AI 对话和设置窗口都会出现在这块屏幕上。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("屏幕")
             }
 
             Section {
@@ -104,20 +133,8 @@ private struct HotkeyTab: View {
     var body: some View {
         Form {
             Section {
-                HStack {
-                    Text("呼出 / 隐藏面板")
-                    Spacer()
-                    Text(settings.hotkey.displayString)
-                        .font(.system(.body, design: .monospaced))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
-                    if viewModel.isRecording {
-                        Text("请按下新的快捷键…").foregroundStyle(.secondary)
-                        Button("取消") { viewModel.stopRecording() }
-                    } else {
-                        Button("更改") { viewModel.startRecording() }
-                    }
-                }
+                hotkeyRow("呼出 / 隐藏面板", hotkey: settings.hotkey, target: .panel)
+                hotkeyRow("AI 对话", hotkey: settings.aiHotkey, target: .ai)
                 if let error = viewModel.errorMessage {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
@@ -137,6 +154,24 @@ private struct HotkeyTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func hotkeyRow(_ title: String, hotkey: Hotkey, target: SettingsViewModel.RecordingTarget) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(hotkey.displayString)
+                .font(.system(.body, design: .monospaced))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+            if viewModel.recordingTarget == target {
+                Text("请按下新的快捷键…").foregroundStyle(.secondary)
+                Button("取消") { viewModel.stopRecording() }
+            } else {
+                Button("更改") { viewModel.startRecording(target: target) }
+            }
+        }
     }
 
     private func keyRow(_ key: String, _ label: String) -> some View {
@@ -348,6 +383,135 @@ private struct ModulesTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+
+// MARK: - AI
+
+private struct AITab: View {
+    @ObservedObject var ai: AIChatViewModel
+    @ObservedObject var settingsViewModel: SettingsViewModel
+    @State private var keyDraft = ""
+    @State private var revealKey = false
+
+    private var settings: AppSettings { settingsViewModel.settings }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("启用 AI 助手", isOn: ai.binding(\.isEnabled))
+                Picker("服务商", selection: providerBinding) {
+                    ForEach(AIProvider.allCases) { provider in
+                        Text(provider.title).tag(provider)
+                    }
+                }
+                TextField("接口地址", text: ai.binding(\.baseURL), prompt: Text("https://api.openai.com/v1"))
+                TextField("模型", text: ai.binding(\.model), prompt: Text("gpt-4o-mini"))
+                HStack(spacing: 10) {
+                    Text("API Key")
+                    Spacer(minLength: 8)
+                    Group {
+                        if revealKey {
+                            TextField("", text: $keyDraft)
+                        } else {
+                            SecureField("", text: $keyDraft)
+                        }
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 250)
+                    Button(revealKey ? "隐藏" : "显示") { revealKey.toggle() }
+                        .controlSize(.small)
+                        .frame(width: 44)
+                }
+                HStack(spacing: 8) {
+                    Text(ai.hasAPIKey ? "已保存到系统钥匙串" : "尚未填写 API Key")
+                        .font(.caption)
+                        .foregroundStyle(ai.hasAPIKey ? Color.secondary : Color.orange)
+                    Spacer()
+                    Button("保存") {
+                        ai.setAPIKey(keyDraft)
+                        keyDraft = ai.apiKey() ?? ""
+                    }
+                    .controlSize(.small)
+                    .disabled(keyDraft == (ai.apiKey() ?? ""))
+                }
+            } header: {
+                Text("服务")
+            } footer: {
+                Text("兼容 OpenAI Chat Completions 接口：OpenAI、DeepSeek、Moonshot、智谱、Ollama、vLLM 等均可。")
+            }
+
+            Section("生成参数") {
+                HStack(spacing: 10) {
+                    Text("温度")
+                    Slider(value: ai.binding(\.temperature), in: 0...1, step: 0.1)
+                    Text(String(format: "%.1f", ai.configuration.temperature))
+                        .font(.system(.body, design: .monospaced))
+                        .frame(width: 32, alignment: .trailing)
+                }
+                Stepper("最大回复 \(ai.configuration.maxTokens) tokens",
+                        value: ai.binding(\.maxTokens), in: 128...8192, step: 128)
+            }
+
+            Section("系统提示词") {
+                TextEditor(text: ai.binding(\.systemPrompt))
+                    .font(.system(size: 12))
+                    .frame(height: 58)
+            }
+
+            Section {
+                HStack {
+                    Text("AI 对话")
+                    Spacer()
+                    Text(settings.aiHotkey.displayString)
+                        .font(.system(.body, design: .monospaced))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                    if settingsViewModel.recordingTarget == .ai {
+                        Text("按下新快捷键…").foregroundStyle(.secondary)
+                        Button("取消") { settingsViewModel.stopRecording() }
+                    } else {
+                        Button("更改") { settingsViewModel.startRecording(target: .ai) }
+                    }
+                }
+            } header: {
+                Text("快捷键")
+            }
+
+            Section {
+                HStack(spacing: 10) {
+                    Button("测试连接") {
+                        Task { await ai.testConnection() }
+                    }
+                    .disabled(ai.isTesting)
+                    if ai.isTesting { ProgressView().controlSize(.small) }
+                    if let result = ai.testResult {
+                        Text(result)
+                            .font(.caption)
+                            .foregroundStyle(result.hasPrefix("连接成功") ? Color.secondary : Color.red)
+                            .lineLimit(2)
+                    }
+                }
+            } footer: {
+                Text("测试会向当前服务商发一条极短的请求，可能产生少许费用。")
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { keyDraft = ai.apiKey() ?? "" }
+    }
+
+    private var providerBinding: Binding<AIProvider> {
+        Binding(
+            get: { ai.configuration.provider },
+            set: { provider in
+                var next = ai.configuration
+                next.provider = provider
+                next.applyProviderDefaults()
+                ai.update(next)
+                keyDraft = ai.apiKey(for: provider) ?? ""
+            }
+        )
     }
 }
 

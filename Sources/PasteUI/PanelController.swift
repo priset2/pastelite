@@ -113,12 +113,12 @@ public final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func layoutPanel() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let visible = screen.visibleFrame
-        let width = min(visible.width - 32, 1480)
-        let height: CGFloat = 400
-        let origin = NSPoint(x: visible.midX - width / 2, y: visible.minY + 10)
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: false)
+        let frame = ScreenTargeting.bottomCenter(
+            size: NSSize(width: 1200, height: 400),
+            preferredName: viewModel.settings.preferredScreenName,
+            bottomInset: 10
+        )
+        panel.setFrame(frame, display: false)
     }
 
     // MARK: - 粘贴

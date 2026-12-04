@@ -18,8 +18,12 @@ public final class PanelViewModel: ObservableObject {
     }
     @Published public var selection: String?
     @Published public var previewEntry: CardEntry?
-    /// 预览动作卡片时滑块的当前值
-    @Published public var previewValue: Double = 0
+    /// 预览动作卡片时正在调整的取值
+    @Published public var previewValue: ActionValue = .number(0)
+    /// 动作卡片对应的系统实时状态（开关 / 选项 / 数值）
+    @Published public private(set) var states: [String: ActionValue] = [:]
+    /// 破坏性动作的待确认状态（需要再按一次回车）
+    @Published public private(set) var pendingDestructiveID: String?
     @Published public var notice: String?
     @Published public private(set) var isExecuting = false
 
@@ -32,6 +36,9 @@ public final class PanelViewModel: ObservableObject {
     /// 粘贴内容卡片：(条目, 是否纯文本)
     public var onPaste: ((ClipItem, Bool) -> Void)?
     public var onError: ((Error) -> Void)?
+    /// 打开 AI 对话 / 用模板处理某张卡片（由 AppContainer 注入）
+    public var onOpenAIChat: (() -> Void)?
+    public var onAskAI: ((AIPromptTemplate, String) -> Void)?
 
     private var cancellables = Set<AnyCancellable>()
     private var noticeTask: Task<Void, Never>?
@@ -90,7 +97,65 @@ public final class PanelViewModel: ObservableObject {
     public func prepare() {
         query = ""
         previewEntry = nil
+        pendingDestructiveID = nil
         selection = allEntries.first?.id
+        refreshStates()
+    }
+
+    public func openAIChat() {
+        onOpenAIChat?()
+    }
+
+    public func askAI(_ template: AIPromptTemplate, item: ClipItem) {
+        let text = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            showNotice("这张卡片没有可交给 AI 的文字")
+            return
+        }
+        onAskAI?(template, text)
+    }
+
+    // MARK: - 实时状态
+
+    /// 卡片对应的状态：模板取系统实时值，历史动作取记录值
+    public func state(for entry: CardEntry) -> ActionValue? {
+        switch entry {
+        case .actionTemplate(let def): return states[def.id]
+        case .actionCard(let card, _): return card.instance.actionValue
+        case .clip: return nil
+        }
+    }
+
+    /// 异步读取动作的系统当前状态（开关是否开启、音量多少…）
+    public func refreshStates() {
+        // 需要系统授权才能读状态的（如蓝牙）不在打开面板时批量询问
+        let definitions = registry.definitions.filter { $0.parameter != nil && !$0.stateNeedsConsent }
+        guard !definitions.isEmpty else { return }
+        Task { [weak self, registry] in
+            var result: [String: ActionValue] = [:]
+            for definition in definitions {
+                let value = await Task.detached(priority: .utility) {
+                    await registry.currentValue(for: definition)
+                }.value
+                if let value { result[definition.id] = value }
+            }
+            guard let self, !result.isEmpty else { return }
+            self.states.merge(result) { _, new in new }
+        }
+    }
+
+    /// 读取单个动作的实时状态（用于需要用户授权的动作）
+    public func refreshState(for definition: ActionDefinition) {
+        Task { [weak self, registry] in
+            let value = await Task.detached(priority: .utility) {
+                await registry.currentValue(for: definition)
+            }.value
+            guard let self, let value else { return }
+            self.states[definition.id] = value
+            if case .actionTemplate(let def) = self.previewEntry, def.id == definition.id {
+                self.previewValue = value
+            }
+        }
     }
 
     // MARK: - 选择
@@ -98,6 +163,7 @@ public final class PanelViewModel: ObservableObject {
     public func select(_ id: String) {
         if selection != id {
             selection = id
+            pendingDestructiveID = nil
             if previewEntry != nil { openPreview() }
         }
     }
@@ -127,7 +193,7 @@ public final class PanelViewModel: ObservableObject {
             select(entry.id)
             openPreview()
         case .actionCard(let card, let def):
-            execute(definition: def, value: card.instance.value ?? def.parameter?.defaultValue)
+            execute(definition: def, value: card.instance.actionValue)
         }
     }
 
@@ -150,10 +216,13 @@ public final class PanelViewModel: ObservableObject {
     public func openPreview() {
         guard let entry = selectedEntry else { return }
         if case .actionTemplate(let def) = entry {
-            previewValue = def.parameter?.defaultValue ?? 0
+            previewValue = states[def.id] ?? def.parameter?.defaultValue ?? .number(0)
         }
         if case .actionCard(let card, let def) = entry {
-            previewValue = card.instance.value ?? def.parameter?.defaultValue ?? 0
+            previewValue = card.instance.actionValue ?? def.parameter?.defaultValue ?? .number(0)
+        }
+        if let def = entry.definition, def.stateNeedsConsent, states[def.id] == nil {
+            refreshState(for: def)
         }
         withAnimation(Motion.softSpring) { previewEntry = entry }
     }
@@ -175,9 +244,17 @@ public final class PanelViewModel: ObservableObject {
 
     // MARK: - 动作执行
 
-    public func execute(definition: ActionDefinition, value: Double?) {
-        let clamped = definition.parameter.map { $0.clamp(value ?? $0.defaultValue) }
-        let instance = ActionInstance(definitionID: definition.id, value: clamped)
+    public func execute(definition: ActionDefinition, value: ActionValue?) {
+        let normalized = definition.parameter?.normalize(value) ?? value
+        // 破坏性动作需要连续两次回车
+        if definition.isDestructive, pendingDestructiveID != definition.id {
+            pendingDestructiveID = definition.id
+            showNotice("再次按回车确认「\(definition.title)」")
+            return
+        }
+        pendingDestructiveID = nil
+
+        let instance = ActionInstance(definitionID: definition.id, actionValue: normalized)
         isExecuting = true
         let registry = self.registry
         Task { [weak self] in
@@ -190,11 +267,25 @@ public final class PanelViewModel: ObservableObject {
             switch result {
             case .success:
                 self.repository.addAction(instance)
+                if let normalized { self.states[definition.id] = normalized }
                 self.previewEntry = nil
-                self.showNotice("\(definition.title)已设为 \(definition.parameter?.formatted(clamped ?? 0) ?? "")")
+                self.showNotice(Self.successText(definition: definition, value: normalized))
             case .failure(let error):
                 self.onError?(error)
             }
+        }
+    }
+
+    private static func successText(definition: ActionDefinition, value: ActionValue?) -> String {
+        guard let parameter = definition.parameter else { return "\(definition.title)已执行" }
+        switch parameter.kind {
+        case .toggle:
+            let on = (value?.boolValue ?? false)
+            return "\(definition.title)已\(on ? "开启" : "关闭")"
+        case .choice:
+            return "\(definition.title)：\(parameter.text(value))"
+        case .number:
+            return "\(definition.title)已设为 \(parameter.text(value))"
         }
     }
 

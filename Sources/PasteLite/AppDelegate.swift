@@ -6,7 +6,17 @@ import PasteUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let container = AppContainer()
+    /// 只有用户点「退出」才真的退出；系统隐藏菜单栏图标时不要自杀
+    private var isQuitting = false
     private var statusItem: NSStatusItem!
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // 常驻菜单栏：在 AppKit 完成启动前就定型，否则“没有窗口”会被自动回收
+        ProcessInfo.processInfo.disableAutomaticTermination("PasteLite 常驻菜单栏")
+        ProcessInfo.processInfo.disableSuddenTermination()
+        NSApp.setActivationPolicy(.accessory)
+        setupStatusItem()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         container.repository.load()
@@ -16,21 +26,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         registerHotkey(container.settings.hotkey)
 
+        container.settings.onAIHotkeyChanged = { [weak self] hotkey in
+            self?.registerAIHotkey(hotkey) ?? false
+        }
+        registerAIHotkey(container.settings.aiHotkey)
+
         container.watcher.onCapture = { [weak self] payload, bundleID, name in
             self?.capture(payload, bundleID: bundleID, name: name)
         }
         container.watcher.start()
         container.syncService.start()
 
-        container.onOpenSettings = { [weak self] in self?.openSettings() }
-        setupStatusItem()
-        NSApp.setActivationPolicy(.accessory)
+        container.onOpenSettings = { [weak self] in
+            self?.container.settingsWindow.show()
+        }
+    }
+
+    /// URL scheme：pastelite://ai、pastelite://panel、pastelite://settings?tab=ai
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            handle(url)
+        }
+    }
+
+    private func handle(_ url: URL) {
+        guard url.scheme == "pastelite" else { return }
+        switch url.host {
+        case "ai":
+            container.aiChatController.show()
+        case "panel":
+            container.panelController.show()
+        case "settings":
+            let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "tab" }?.value
+            container.settingsWindow.show(tab: tab.flatMap(SettingsTab.init(rawValue:)) ?? .general)
+        default:
+            container.mainWindowController.show()
+        }
     }
 
     /// 再次打开应用（例如在访达里双击）时显示主界面
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         container.mainWindowController.show()
         return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        isQuitting ? .terminateNow : .terminateCancel
+    }
+
+    func quit() {
+        isQuitting = true
+        NSApp.terminate(nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -41,6 +88,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func registerHotkey(_ hotkey: Hotkey) -> Bool {
         container.hotkeyManager.register(hotkey) { [weak self] in
             self?.container.panelController.toggle()
+        }
+    }
+
+    @discardableResult
+    private func registerAIHotkey(_ hotkey: Hotkey) -> Bool {
+        container.hotkeyManager.register(hotkey, id: HotkeyManager.ID.ai) { [weak self] in
+            self?.container.aiChatController.show()
         }
     }
 
@@ -59,22 +113,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 状态栏
 
     private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "clipboard", accessibilityDescription: "PasteLite")
-            button.image?.isTemplate = true
-            button.toolTip = "PasteLite"
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.autosaveName = "PasteLiteStatusItem"
+        item.isVisible = true
+        if let button = item.button {
+            let image = NSImage(systemSymbolName: "clipboard", accessibilityDescription: "PasteLite")
+                ?? NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "PasteLite")
+            image?.size = NSSize(width: 17, height: 17)
+            image?.isTemplate = true
+            button.image = image
+            button.imagePosition = .imageOnly
+            button.toolTip = "PasteLite · 剪贴板历史"
         }
+
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "主界面…", action: #selector(showMainWindow), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "显示面板  \(container.settings.hotkey.displayString)", action: #selector(togglePanel), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "AI 对话  \(container.settings.aiHotkey.displayString)", action: #selector(showAI), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "清空历史记录", action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "退出 PasteLite", action: #selector(quit), keyEquivalent: "q"))
-        statusItem.menu = menu
+        menu.addItem(NSMenuItem(title: "退出 PasteLite", action: #selector(quitFromMenu), keyEquivalent: "q"))
+        menu.items.forEach { $0.target = self }
+        item.menu = menu
+        statusItem = item
+        Log.app.info("状态栏图标已创建")
     }
 
     @objc private func showMainWindow() {
@@ -85,16 +151,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         container.panelController.toggle()
     }
 
+    @objc private func showAI() {
+        container.aiChatController.show()
+    }
+
     @objc private func clearHistory() {
         container.repository.removeAll()
     }
 
     @objc private func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        container.settingsWindow.show()
     }
 
-    @objc private func quit() {
-        NSApp.terminate(nil)
+    @objc private func quitFromMenu() {
+        quit()
     }
+
+
 }

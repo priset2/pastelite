@@ -5,6 +5,8 @@ import PasteInfra
 /// 单张卡片：内容卡片按类型着色，动作卡片统一为青绿色
 struct ClipCard: View {
     let entry: CardEntry
+    /// 动作卡片的实时系统状态（开关/选项）
+    let state: ActionValue?
     let index: Int
     let isSelected: Bool
     let onHover: () -> Void
@@ -14,6 +16,7 @@ struct ClipCard: View {
     let onPastePlain: () -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
+    var onAskAI: ((AIPromptTemplate) -> Void)? = nil
 
     @State private var hovering = false
     @State private var thumbnail: NSImage?
@@ -43,6 +46,13 @@ struct ClipCard: View {
             }
             Divider()
             Button("预览") { onPreview() }
+            if let onAskAI, case .clip(let item) = entry, !item.body.isEmpty {
+                Menu("用 AI 处理") {
+                    ForEach(AIPromptTemplate.allCases) { template in
+                        Button(template.title) { onAskAI(template) }
+                    }
+                }
+            }
             if case .actionTemplate = entry {
             } else {
                 Button("置顶 / 取消置顶") { onPin() }
@@ -98,9 +108,12 @@ struct ClipCard: View {
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
                 Text(entry.subtitle)
-                    .font(.system(size: 13))
+                    .font(.system(size: 12))
+                    .lineLimit(1)
                     .opacity(0.92)
             }
             Spacer(minLength: 0)
@@ -197,19 +210,50 @@ struct ClipCard: View {
                 .textSelection(.disabled)
 
         case .actionTemplate(let def), .actionCard(_, let def):
-            VStack(spacing: 6) {
-                Image(systemName: def.symbol)
-                    .font(.system(size: 40, weight: .light))
-                    .foregroundStyle(accent)
-                    .symbolRenderingMode(.hierarchical)
-                    .breatheSymbol(isActive: hovering)
-                Text(entry.body)
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                Text(def.category)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                if let parameter = def.parameter {
+                    Image(systemName: def.symbol)
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(accent.opacity(0.85))
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(accent.opacity(0.10)))
+                        .breatheSymbol(isActive: hovering)
+
+                    switch parameter.kind {
+                    case .toggle where state == nil && def.stateNeedsConsent:
+                        Text("需要授权")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text("点开查看")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    case .toggle:
+                        Text(parameter.text(state ?? parameter.defaultValue))
+                            .font(.system(size: 24, weight: .semibold, design: .rounded))
+                            .contentTransition(.numericText())
+                        TogglePill(isOn: (state ?? parameter.defaultValue).boolValue ?? false, accent: accent)
+                    case .choice:
+                        Text(parameter.text(state ?? parameter.defaultValue))
+                            .font(.system(size: 24, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .contentTransition(.opacity)
+                    case .number:
+                        Text(parameter.text(state ?? parameter.defaultValue))
+                            .font(.system(size: 32, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                } else {
+                    Image(systemName: def.symbol)
+                        .font(.system(size: 34, weight: .light))
+                        .foregroundStyle(accent)
+                        .symbolRenderingMode(.hierarchical)
+                        .breatheSymbol(isActive: hovering)
+                    Text("点击执行")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(12)
@@ -290,5 +334,26 @@ struct CardButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.965 : 1, anchor: .center)
             .animation(.spring(response: 0.22, dampingFraction: 0.55), value: configuration.isPressed)
+    }
+}
+
+/// 卡片上的开关指示：胶囊 + 滑动圆点
+struct TogglePill: View {
+    let isOn: Bool
+    let accent: Color
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if isOn { Spacer(minLength: 0) }
+            Circle()
+                .fill(.white)
+                .frame(width: 18, height: 18)
+                .shadow(color: .black.opacity(0.18), radius: 1.5, y: 0.5)
+                .padding(2)
+            if !isOn { Spacer(minLength: 0) }
+        }
+        .frame(width: 46, height: 22)
+        .background(Capsule().fill(isOn ? accent : Color.primary.opacity(0.16)))
+        .animation(Motion.spring, value: isOn)
     }
 }
