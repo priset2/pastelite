@@ -7,15 +7,15 @@
 
 | 原则 | 落地方式 |
 |---|---|
-| 轻量化 | Swift Package Manager 直接构建，SwiftUI + AppKit，无第三方依赖；release 二进制 < 1 MB |
+| 轻量化 | Swift Package Manager 直接构建，SwiftUI + AppKit，无第三方依赖；打包后的可执行文件约 3 MB，`.app` 约 4 MB |
 | 简洁、符合 Apple 设计语言 | 底部浮层面板、材质背景（NSVisualEffectView / `.ultraThinMaterial`）、SF Symbols、系统字体、原生 Settings 窗口 |
 | 长周期开发 | Git 管线：每个功能点一次 conventional commit；`docs/ROADMAP.md` 维护阶段规划 |
-| 模块可扩展 | 4 个 SPM target 分层（Core / Infra / UI / App），边界处用协议解耦（存储、粘贴执行、热键） |
+| 模块可扩展 | 按 Core / Infra / UI / App 分层，外加 PasteMCPKit（MCP 逻辑）与 pastelite-mcp（stdio 入口）；边界处用协议解耦（存储、粘贴执行、热键、Secret 加密、Secret 验证） |
 
 ## 1. 技术决策
 
 - **最低系统**：macOS 14 Sonoma（`NSRunningApplication.activate(from:)`、SwiftUI 新式 `onChange` 等 API 可直接使用）。
-- **剪贴板监听**：`Timer` 每 0.4 s 轮询 `NSPasteboard.general.changeCount`。无需事件tap、无需辅助功能权限，开销极小。
+- **剪贴板监听**：`Timer` 每 0.3 s 轮询 `NSPasteboard.general.changeCount`。无需事件tap、无需辅助功能权限，开销极小。可以随时暂停记录（菜单栏、设置、快捷指令、`pastelite://recording`、Agent 接口）；暂停不持久化，重启后总是恢复。
 - **粘贴到其他应用**：把条目写回剪贴板 → 激活面板弹出前的应用 → 通过 `CGEvent` 模拟 ⌘V。需要「辅助功能」权限，首次粘贴时引导授权。
 - **全局热键**：Carbon `RegisterEventHotKey`（默认 ⇧⌘V），稳定且无需 Accessibility 以外权限。
 - **持久化**：JSON（`history.json`）+ 图片 PNG 文件目录，原子写入、去抖保存。后续可替换为 SQLite 而不影响上层（`HistoryPersisting` 协议）。
@@ -56,7 +56,7 @@
 |---|---|---|
 | 支持尽可能多的文件类型 | 读取时保留原始 pasteboard 类型，写回时原样还原 | 文本、链接、RTF/HTML 富文本、颜色、PNG/TIFF/JPEG/GIF/WebP/HEIC 等位图、PDF、多文件/文件夹；声音/影片以文件形式支持 |
 | 苹果跨设备粘贴 | ① 兼容系统「通用剪贴板」；② iCloud `inbox/` 收件箱 + iPhone 快捷指令 | 通用剪贴板内容照常入历史；inbox 文本/文件自动导入 |
-| iCloud 同步 | iCloud Drive 文件夹多设备快照合并（ad-hoc 签名下无 CloudKit 权限，因此不用 CloudKit） | 文本/链接/富文本/颜色 + ≤2 MB 图片同步；文件卡（本机路径）不同步 |
+| iCloud 同步 | iCloud Drive 文件夹多设备快照合并（ad-hoc 签名下无 CloudKit 权限，因此不用 CloudKit） | 文本/链接/富文本/颜色 + ≤2 MB 图片 + ≤5 MB PDF 同步；文件卡（本机路径）与 Secret 卡片不同步 |
 
 ### 5.2 关键设计
 
@@ -64,9 +64,9 @@
 - **通用剪贴板**：系统限制，iPhone 复制的内容只有 Mac 上实际粘贴一次后才会出现在本地 pasteboard，PasteLite 随即入历史；PasteLite 自己写回剪贴板时用 `sync()` 避免自记录，不干扰 Handoff。
 - **iCloud 同步（无服务器、无 CloudKit）**：目录 `~/Library/Mobile Documents/com~apple~CloudDocs/PasteLite/`
   - `devices/<设备ID>.json`：每台 Mac 只写自己的快照（最近 N 条、去文件卡），不覆盖他人文件，天然无写冲突。
-  - `Images/<digest>.png`：小图片按内容摘要命名，多设备共享去重。
-  - `tombstones.json`：删除记录（指纹），合并时跳过，解决"删了又被同步回来"。
-  - 合并算法在 Core（`SyncMerge`，纯函数可测）：按指纹去重，保留更早的 `createdAt`，置顶取或，受本机限额约束。
+  - `Images/<digest>.<ext>`：小图片与 PDF 按内容摘要命名，多设备共享去重。
+  - `tombstones.json`：删除记录，合并时跳过，解决"删了又被同步回来"。每条是「指纹的 SHA-256 + 删除时间」，不存明文——这个文件会上云；保留 90 天、最多 2000 条。Secret 卡片不写墓碑。
+  - 合并算法在 Core（`SyncMerge`，纯函数可测）：按指纹去重，保留更早的 `createdAt`，置顶取或，受本机限额与保留时长约束（按天保留是每台设备各自的策略，不写墓碑）。
   - 触发：启动、历史变化去抖 5 s、每 60 s 轮询目录、面板呼出。目录不存在（未登录 iCloud）则功能自动禁用并在设置里提示。
 - **inbox 收件箱**：iPhone「快捷指令」→ 接收共享表单/文本 → 「存储文件」到 iCloud 云盘 `PasteLite/inbox/`。Mac 端扫描 `*.txt / *.rtf / *.html / *.png / *.jpg / *.pdf`，导入后移入 `inbox/done/`。形成 iPhone → Mac 的单向推送通道。
 

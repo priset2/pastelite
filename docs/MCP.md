@@ -60,6 +60,16 @@ Cursor 的 `mcp.json`、其他客户端同理，都是 `command` + `env` 两个�
 | `categories_list` | 列分类 | — |
 | `category_create` | 新建分类 | `name` |
 | `stats` | 使用统计 | — |
+| `recording_get` | 查询是否暂停记录 | — |
+| `recording_set` | 暂停 / 恢复记录 | `paused`（true 暂停，false 恢复） |
+
+共 13 个工具。
+
+几条约定：
+
+- `paste_list` 的 `q` 和面板搜索是同一套语法：空白分开的多个词都要命中，图片上 OCR 出的文字也参与。参数值会按 RFC 3986 做 URL 转义，`&`、`#`、空格、中文都安全。
+- **标记为 Secret 的卡片在这里完全不存在**：不会出现在 `paste_list` 的结果里，`paste_get` / `paste_copy` / `paste_paste` / `paste_delete` 按 id 调用返回 `isError`，原因为 `not_found`。这是刻意的设计——面板里使用 Secret 需要 Touch ID，不能让 MCP 成为绕过验证的后门。
+- `recording_set` 暂停后，重启 PasteLite 总会恢复记录。
 
 `value` 的形态跟着动作走：`system.volume` 收 `40`，`system.darkMode` 收 `true`，选择型动作收选项 id 字符串。
 

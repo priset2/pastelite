@@ -2,59 +2,73 @@
 
 ```
 PasteLite/
-├── Package.swift                 # SPM 清单：4 个产品 target + 2 个测试 target
+├── Package.swift                 # SPM：可执行产品 PasteLite（App）、pastelite-mcp
 ├── Sources/
 │   ├── PasteCore/                # 领域层：纯 Swift，无 UI / AppKit 依赖
-│   │   ├── ClipItem.swift        #   剪贴板条目模型 + 派生展示文本
-│   │   ├── ClipPayload.swift     #   从剪贴板读出的原始载荷
-│   │   ├── ClipKindClassifier.swift  # 文本 / 链接 / 图片 / 文件 判定
-│   │   ├── HistoryPolicy.swift   #   去重、置顶保留、限额淘汰
-│   │   ├── RelativeTime.swift    #   相对时间文案
-│   │   ├── HistoryPersisting.swift   # 历史持久化协议（扩展点）
-│   │   ├── ColorHex.swift        #   sRGB 十六进制解析 / 格式化
-│   │   ├── SyncMerge.swift       #   ★ 多设备合并纯函数（指纹去重、墓碑、置顶取或、限额）
-│   │   └── Action.swift          #   ★ 一切皆卡片：ActionDefinition / ActionParameter /
-│   │                             #     ActionInstance / ActionCard / ActionError /
-│   │                             #     ActionModule 协议 / ModuleRegistry
-│   ├── PasteInfra/               # 基础设施层：AppKit / Carbon / ServiceManagement
-│   │   ├── ClipboardReader.swift #   NSPasteboard 读取、敏感类型过滤、类型优先级
-│   │   ├── ClipboardWatcher.swift#   轮询 changeCount，记录来源应用
-│   │   ├── ClipItemFactory.swift #   Payload → ClipItem（图片落盘、SHA256 去重）
-│   │   ├── ImageStore.swift      #   图片目录管理
-│   │   ├── JSONHistoryStore.swift#   JSON 原子写入（实现 HistoryPersisting）
-│   │   ├── JSONActionStore.swift #   动作卡持久化 + 通用 JSONFileStore（带写锁）
-│   │   ├── SyncStore.swift       #   ★ TombstoneStore 删除记录、SyncSnapshot 设备快照
-│   │   ├── HistoryRepository.swift#  items + actionCards + tombstones，去抖保存，mergeSynced
-│   │   ├── PasteService.swift    #   写回剪贴板 + CGEvent 模拟 ⌘V（PasteExecuting）
-│   │   ├── AppSettings.swift     #   UserDefaults：热键 / 限额 / 开机启动 / 排除应用
-│   │   ├── HotkeyManager.swift   #   Carbon 全局热键 + KeyCharacter 键帽显示
-│   │   ├── ICloudSync.swift      #   ★ iCloud 云盘同步服务 + inbox 收件箱导入
-│   │   └── SystemActionsModule.swift  # ★ 内置模块：system.volume（osascript）
+│   │   ├── ClipItem.swift        #   条目模型、指纹、同内容判定、遮罩正文
+│   │   ├── ClipPayload.swift / ClipKindClassifier.swift / ColorHex.swift
+│   │   ├── HistoryPolicy.swift   #   插入去重（合并标记）、限额淘汰、按天保留
+│   │   ├── SyncMerge.swift       #   多设备合并纯函数（指纹去重、墓碑、保留时长）
+│   │   ├── TombstoneKey.swift    #   墓碑键：指纹的 SHA-256
+│   │   ├── PasteStack.swift      #   粘贴队列（纯数据结构），含 relink
+│   │   ├── AutomationRule.swift  #   规则模型与 RuleEngine（不记录 / Secret / 内容正则 / 所有应用）
+│   │   ├── TextTransform.swift   #   粘贴前的文本变换（带分组）
+│   │   ├── OrderedJSON.swift     #   保序 JSON 解析与输出
+│   │   ├── SnippetExpander.swift #   片段变量展开
+│   │   ├── ClipSearchQuery.swift #   搜索语法：操作符 + 多词匹配
+│   │   ├── ClipCategory.swift / RelativeTime.swift / URLMiner.swift / UsageStats.swift
+│   │   ├── Action.swift          #   一切皆卡片：定义 / 参数 / 模块协议 / ModuleRegistry（状态批量读取）
+│   │   ├── AgentAPI.swift        #   Agent 接口的 DTO 与请求 / 响应模型（与网络实现解耦）
+│   │   ├── AppVersion.swift      #   版本号：读 .app 的 Info.plist，裸跑时退回默认值
+│   │   └── AIChat.swift / HistoryPersisting.swift
+│   ├── PasteInfra/               # 基础设施层：AppKit / Carbon / Security / Vision
+│   │   ├── ClipboardReader.swift / ClipboardWatcher.swift    # 读取；轮询 changeCount，可暂停记录
+│   │   ├── ClipItemFactory.swift / ImageStore.swift
+│   │   ├── HistoryRepository.swift#  items + actionCards + 墓碑；去抖保存（串行队列）；onReplace
+│   │   ├── JSONHistoryStore.swift #   历史落盘；Secret 字段经 SecretCiphering 加解密
+│   │   ├── SecretCipher.swift    #   AES-GCM；钥匙串密钥延迟取、缓存、读不到也不覆盖
+│   │   ├── SecretPayload.swift   #   Secret 明文字段 ↔ 密文的封 / 解
+│   │   ├── JSONActionStore.swift #   动作卡持久化 + JSONFileStore
+│   │   ├── SyncStore.swift       #   TombstoneStore（哈希墓碑，兼容旧明文格式）、SyncSnapshot
+│   │   ├── BackupService.swift / BackupCipher.swift   # zip 备份；Secret 用口令加密
+│   │   ├── PasteService.swift    #   写回剪贴板、模拟 ⌘V、粘贴为文件（文件承诺）
+│   │   ├── QRCode.swift          #   二维码生成（Core Image）与识别（Vision）
+│   │   ├── AgentRouter.swift / AgentServer.swift       # 本地 HTTP 接口
+│   │   ├── AppSettings.swift / HotkeyManager.swift / Accessibility.swift
+│   │   ├── RuleStore.swift / CategoryStore.swift / StackStore.swift
+│   │   ├── ICloudSync.swift      #   iCloud 云盘同步 + inbox 收件箱
+│   │   ├── KeychainStore.swift / AIClient.swift
+│   │   └── Actions/              #   Appearance / Audio / Power / Storage / Connectivity / SystemSettings / Scene
+│   │                             #   CommandRunner：统一超时、边跑边读两路输出
 │   ├── PasteUI/                  # 界面层：SwiftUI
-│   │   ├── Theme.swift           #   调色板、来源图标、缩略图、liquidGlass 适配、Motion 动画常量
-│   │   ├── CardEntry.swift       # ★ 统一卡片模型：clip / actionTemplate / actionCard
-│   │   ├── PanelController.swift #   NSPanel 贴底弹出、键盘监听、失焦隐藏
-│   │   ├── PanelViewModel.swift  #   搜索 / 选择 / ⌘1-9 / 预览 / 动作执行
-│   │   ├── PanelView.swift       #   搜索栏 + 横向卡片流（GlassEffectContainer）
-│   │   ├── ClipCard.swift        #   卡片：类型色头部、来源图标、正文、页脚 ⌘N、按压回弹
-│   │   ├── PreviewOverlay.swift  #   预览层（动作卡含参数滑块与执行）
-│   │   ├── SettingsView.swift    #   设置：通用 / 快捷键 / 隐私 / 模块 / 关于
-│   │   ├── SettingsViewModel.swift
-│   │   ├── HomeView.swift        #   ★ 主界面：状态、统计、最近记录、模块、权限
-│   │   ├── MainWindowController.swift
-│   │   └── SettingsScene (PasteLiteApp)
+│   │   ├── SecretGate.swift      #   Touch ID 验证；SecretAuthenticator 可注入（测试里直接放行）
+│   │   ├── CardEntry.swift       #   统一卡片模型：遮罩正文、点击语义、能否转文件 / 二维码
+│   │   ├── PanelController / PanelViewModel / PanelView / PanelFilter / ClipCard
+│   │   ├── PreviewOverlay / PreviewControls / QRCodeSheet
+│   │   ├── StackWindowController / StackWindowViewModel / StackWindowView
+│   │   ├── HomeView / StatsView / SettingsView / SettingsViewModel / SettingsWindowController
+│   │   ├── RulesSettingsView / ImageWorkbenchView / ImageEditing / ImageOCR
+│   │   ├── AIChatController / AIChatView / AIChatViewModel / NativeTranslateView / LinkPreviewView
+│   │   └── Theme / PaperCardStyle / HotkeyShortcut / ScreenTargeting / MainWindowController / QuickLookImageView
+│   ├── PasteMCPKit/              # MCPServer（一行进、一行出的纯逻辑）+ AgentTransport
+│   ├── PasteLiteMCP/             # pastelite-mcp 可执行入口（stdio）
 │   └── PasteLite/                # 应用层
-│       ├── PasteLiteApp.swift    #   @main、Settings 场景
-│       ├── AppDelegate.swift     #   状态栏菜单、热键注册、监听启动、reopen
-│       └── AppContainer.swift     #   依赖组装 + 注册 ActionModule（唯一 new 的地方）
+│       ├── AppDelegate.swift     #   状态栏菜单、热键、采集、保留时长、URL scheme
+│       ├── AppContainer.swift    #   依赖组装 + 注册 ActionModule（唯一 new 的地方）
+│       └── AppIntents.swift      #   快捷指令动作
 ├── Tests/
 │   ├── PasteCoreTests/           # swift-testing
-│   └── PasteInfraTests/          # AppKit 相关 suite 需 .serialized
-├── Resources/                    # Info.plist、AppIcon.icns
+│   ├── PasteInfraTests/          # AppKit 相关 suite 需 .serialized
+│   ├── PasteUITests/
+│   └── PasteMCPKitTests/
+├── Resources/                    # Info.plist（版本号的唯一来源）、AppIcon.icns
 ├── scripts/
-│   ├── build-app.sh              # swift build → .app bundle → codesign（--run 直接运行）
+│   ├── build-app.sh              # swift build → .app bundle → codesign；PASTELITE_ARCHS 出通用二进制
 │   ├── test.sh                   # 为 CLT 环境注入 swift-testing 框架路径
+│   ├── pastelite-agent           # Agent 接口的命令行封装
 │   └── gen-icon.swift            # 用 AppKit 绘制图标 → iconset → icns
+├── .github/workflows/            # ci.yml（构建 + 测试）· release.yml（v* 标签 → Release）
+├── CHANGELOG.md                  # 更新日志，Release 说明从这里取
 └── docs/
 ```
 
@@ -105,8 +119,11 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 ```
 
 - 触发：启动、历史变化去抖 5 s、每 60 s。
-- 流程：读其它设备快照 → 拉取远端图片 → `SyncMerge.merge` → 写本机快照并导出小图片 → 导入 inbox。
-- 删除用墓碑（`tombstones.json`）传播；重新复制同内容视为恢复。
+- 流程：读其它设备快照 → 拉取远端附件 → `SyncMerge.merge` → 写本机快照并导出小附件 → 导入 inbox。
+- 附件：图片 ≤ 2 MB、PDF ≤ 5 MB（`ICloudSyncService.maxSyncPDFBytes`），都按内容摘要放进 `Images/`；太大或已丢失的附件不进 iCloud，宁可不同步这张卡，也不让别的设备收到打不开的空壳。
+- 快照内容没变就不重写文件（`updatedAt` 每次都不同，所以单独比对不含它的内容）。
+- 删除用墓碑传播；重新复制同内容视为恢复。墓碑只存指纹的 SHA-256（见下文「墓碑」）。
+- Secret 卡片、文件卡不参与同步。早于「保留时长」的远端卡片在合并时直接丢弃，不写墓碑。
 - 未登录 iCloud 时 `iCloudRoot()` 为 nil，功能自动关闭并在设置页提示。
 - 通用剪贴板：PasteLite 不干预系统 Handoff，iPhone 内容在 Mac 粘贴一次后即进入历史。
 
@@ -155,7 +172,8 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - `PasteInfra/StackStore.swift`：`stack.json` 持久化，`push/popNext/restore/prune/clear`；损坏文件由 `JSONFileStore` 自动备份。
 - `PanelViewModel`：`stackItems` 按栈顺序从仓库解析（历史里删掉的自动跳过），`filter == .stack` 复用同一套筛选/搜索；`pendingStackRestoreID` 配合 `PanelController` 在粘贴失败时把队首放回去。
 - 入口：⌘S / ⌘⇧S、卡片右键、分类条「队列」胶囊、面板右上角胶囊、菜单栏「粘贴队列」、⇧⌘C、`pastelite://stack`。
-- 边界：栈是本机队列，不参与 iCloud 同步；卡片被删除时同步清理栈里的引用。
+- 边界：栈是本机队列，不参与 iCloud 同步；卡片被删除时同步清理栈里的引用；卡片被同内容的新卡片取代时 `relink` 把位置让给新卡片。
+- Secret 卡片在队列浮窗里只显示锁图标和类型（标题遮罩、不显示缩略图、不露链接域名和文件路径）；点行粘贴、全部粘贴都要先过 Touch ID（`StackWindowController.secretGate`）。
 
 ### 队列浮窗（`StackWindowController` / `StackWindowView`）
 
@@ -170,9 +188,11 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 
 ## 自动化规则
 
-- `PasteCore/AutomationRule.swift`：`RuleDirection`（复制时 / 粘贴时）、`RuleAction`（归入分类 / 转纯文本 / 去空白）、`AppTarget`（Bundle ID 精确 + 应用名模糊）、`RuleEngine` 纯函数执行器。
+- `PasteCore/AutomationRule.swift`：`RuleDirection`（复制时 / 粘贴时）、`RuleAction`（归入分类 / 转纯文本 / 去空白 / 标记为 Secret / 不记录，后两种只在复制方向）、`AppTarget`（Bundle ID 精确 + 应用名模糊）、`RuleEngine` 纯函数执行器。
+- 作用范围有三种：指定应用、`appliesToAllApps`（所有应用）、再加一层 `contentRegex`（只有正文匹配这个正则才命中；图片按 OCR 文字匹配）。三者都没有指定应用的规则不生效——「忘了填」不能变成全局生效，`isUsable` 据此拦住保存。
+- 典型用法：所有应用 + `^\d{6}$` + 不记录 = 复制过的短信验证码不会留在历史里。
 - `PasteInfra/RuleStore.swift`：`rules.json` 读写；首次启动写入两条示例（终端纯文本、豆包归档），并让 `AppContainer` 保证「豆包」分类存在。
-- 执行点只有两处：`AppDelegate.capture` 进来时改写条目，`PanelController.paste` 出去时决定 `plainText` 与 trim。规则只影响这两个方向，不侵入仓库、同步和 Agent 接口。
+- 执行点只有三处：`AppDelegate.capture` 进来时先问 `RuleEngine.isIgnored`（命中就不进历史），再 `applyCapture` 改写条目；`PanelController.paste` / `StackWindowController` 出去时用 `preparePaste` 决定 `plainText` 与 trim。规则不侵入仓库和同步。
 - `PasteUI/RulesSettingsView.swift`：设置 → 规则，列表 + 编辑 sheet；分类在 sheet 内可直接新建，并通知面板刷新胶囊条。
 
 ## 链接预览与拆分
@@ -241,7 +261,127 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - 单击只选中，不粘贴；双击复制到剪贴板，面板不关、面板内轻提示「已复制」。
 - 动作卡片没有正文可复制，双击按「执行」处理。
 - 鼠标粘贴走悬停时出现的「粘贴」胶囊（或右键、回车、⌘1–9）；这样双击才有机会被识别，不需要为单击加延迟。
-- 语义集中在 `CardEntry.clickIntent(doubleClick:)`，视图只负责分发，方便以后加「单击粘贴」开关。
+- 语义集中在 `CardEntry.clickIntent(doubleClick:singleClickPastes:extending:)`，视图只负责分发。设置 → 通用 →「单击卡片直接粘贴」打开后，单击内容卡片即粘贴；⌘ / ⇧ 点选仍是多选，动作卡片仍是单击选中、双击执行（手滑点到破坏性动作不能直接跑）。
 
 **设置窗口**
 - 用侧栏（`List(selection:)` + `.listStyle(.sidebar)`）+ 右侧 `Form` 的分栏结构，不用 `TabView`：模块变多时标签会挤成一排，侧栏可以一直加。
+
+## 去重：内容相同就沿用标记
+
+`HistoryPolicy.insert` 发现新卡片与某张旧卡片内容相同（`ClipItem.hasSameContent`，按类型逐字段比较、不拼字符串）时，**用新卡片取代旧卡片**：id、时间、来源、正文取新的，但下面这些是用户整理的结果，从旧卡片继承——
+
+- `isSecret`、`isPinned`、`isSnippet`（取或）
+- `categoryIDs`（取并集，旧顺序在前）
+- `ocrText`（新卡片没有就用旧的）
+
+不然再复制一次密码，Secret 卡就变成普通卡并被同步上云；板块里的卡片也会悄悄掉出板块。
+
+`HistoryRepository.add` 返回**最终存下的那张**，并触发 `onReplace(old, new)`。`AppContainer` 把它接到 `StackStore.relink` 上，粘贴队列只存 id，不跟着改挂就会少一格。调用方（采集、OCR 入队）都要用 `add` 的返回值，不能用自己手里那张。
+
+## 墓碑（删除的跨设备传播）
+
+- `tombstones.json` 里每条是 `Tombstone { key, deletedAt }`，`key = "sha256:" + SHA256(指纹)`（`TombstoneKey.compute`）。**不存明文指纹**：这个文件会落盘并随快照上传 iCloud，存明文等于把删掉的内容原文永久留在那里。
+- 兼容：旧版本的明文指纹数组读入时即转成哈希，下次写回就是新格式；别的设备同步来的明文键也做同样归一化（幂等）。
+- 寿命 90 天、上限 2000 条（先丢最旧的）。只要覆盖「某台设备最长离线时间」就够了：各设备都同步到这次删除之后，快照里已经没有这张卡，墓碑就不再起作用。
+- Secret 卡片不写墓碑——它不参与同步，更不能让它的内容（哪怕只是指纹）进入任何会上云的文件。
+- 重新复制已删除的内容 = 恢复：墓碑立刻移除并落盘，否则重启后这张卡又会被墓碑删掉。
+- 混合版本提示：旧版本设备看不懂哈希墓碑，可能把自己快照里的那张卡再发布一次；新版本设备仍然会过滤掉它。升级完所有设备后这个问题自然消失。
+
+## 保留时长
+
+- `AppSettings.retentionDays`：0（不限）/ 7 / 30 / 90 / 180 / 365。每台设备各自生效，不通过墓碑传播——「太旧」不是「删掉」，不能让别的设备也删。
+- 实施点两处：`HistoryPolicy.trim`（加载、插入、`purgeExpired`）与 `SyncMerge.merge(cutoff:)`（合并时丢弃更早的远端卡片）。置顶的卡片不受影响。
+- `AppDelegate` 每小时调一次 `HistoryRepository.purgeExpired()`，应用常驻也不用等重启。改设置立即生效（`AppContainer` 订阅 `$retentionDays`）。
+
+## Secret 的边界
+
+| 环节 | 行为 |
+|---|---|
+| 内存 | 明文。`ClipItem.displayBody` 遮罩，界面一律展示它；`body` 只在真正要写出内容时取 |
+| 落盘 | 文本类字段（正文、链接、RTF / HTML、文件路径、OCR）封进 `secretPayload`，AES-GCM 加密，密钥在登录钥匙串 |
+| 同步 | 不参与 |
+| 备份 | 默认不含；可选口令加密后放入 |
+| Agent / MCP | 完全不可见（列表、搜索、详情一律没有；按 id 操作返回 404） |
+| 面板 / 队列 | 复制、粘贴、粘贴为文件之前 `SecretGate` 验证（Touch ID 或登录密码） |
+| 搜索 | 正文不参与匹配，只匹配类型和来源 |
+
+- `SecretCiphering` 是协议：生产用 `KeychainSecretCipher`，测试用随机密钥的 `AESGCMSecretCipher`。
+- `KeychainSecretCipher` **第一次加解密时才碰钥匙串**（没有 Secret 卡片的机器永远不会弹授权框），密钥取到后缓存。
+- 只有「钥匙串里确实没有条目」才会新建密钥。读取被拒绝、钥匙串锁着、条目损坏——这些情况下一律报错并保留现有条目。老逻辑是「读不到就删掉重建」，钥匙串弹窗点一次「拒绝」就会让所有已存的 Secret 永远解不开。
+- 解不开的 Secret（换了机器、钥匙串被清空）保留密文、正文为空，卡片本身还在；之后的保存也不会用空内容覆盖它，等钥匙回来还能解开。
+- 已知限制：Secret 的图片 / PDF **附件文件本身没有加密**（只有卡片的文字字段加密），界面上是遮罩的。要做到完整需要加密附件目录，见 ROADMAP。
+
+## 备份里的 Secret
+
+- `BackupService.export(secrets:)`：`.exclude`（默认）或 `.encrypt(passphrase:)`。
+- 口令派生：PBKDF2-HMAC-SHA256 120 000 轮 → AES-GCM；布局 `magic(1) + salt(16) + nonce(12) + ciphertext + tag(16)`，salt 参与认证。口令至少 6 位。
+- 导入：`BackupPackage.importableItems(passphrase:)`。带口令时解不开就整包报 `wrongPassphrase`（不会悄悄丢卡片）；不带口令时加密的 Secret 被跳过并回报数量；旧版本导出的明文 Secret 照常按 Secret 导入，落盘时重新加密。
+- 流程（`SettingsViewModel`）：历史里有 Secret 时先问「用口令加密 / 不含 Secret」；导入含加密 Secret 的包时问口令，不对就重问。打包 / 解包在后台线程，主线程只转圈。
+
+## Agent 接口与 MCP
+
+- `PasteCore/AgentAPI.swift`：DTO（`AgentClip` / `AgentAction` / `AgentStats` / `AgentHealth` / `AgentRecording`）、`AgentRequest`、`AgentFailure`。路由层不碰网络。
+- `PasteInfra/AgentRouter.swift`：`handle(AgentRequest) async -> AgentHTTPResponse`，全部在主线程。`AgentServer` 只负责 HTTP 与鉴权。
+- 路由表里**集合类分支都带 `parts.count == n` 的约束**。少了它，`/v1/clips/{id}/copy`、`/v1/actions/{id}` 会被「列出全部」先接走，返回 200 和整个列表，调用方还以为成功了（这是一个存在了很久的 bug）。
+- 记录开关：`router.recording` 是 `AppContainer` 注入的闭包，接到 `ClipboardWatcher.isPaused` 上；路由本身不认识监听器。
+- `PasteMCPKit/MCPServer.swift`：JSON-RPC 2.0，一行进一行出；`tools/call` 映射到上面的 HTTP 路径。查询参数用 RFC 3986 未保留字符集转义——`.urlQueryAllowed` 不转义 `&` `=` `+`，搜索词里带一个 `&` 就会把参数拆坏。
+
+## 暂停记录
+
+- 状态只在 `ClipboardWatcher.isPaused`（`@Published`），**不持久化**：重启后总是恢复记录，免得用户忘了自己曾经暂停过。
+- 暂停期间剪贴板变化照常被消费掉（`changeCount` 跟上），恢复后不会补录。
+- 入口：菜单栏图标与菜单项（暂停时图标换成带暂停标记的样式）、主界面开关、设置 → 通用、`pastelite://recording?paused=1|0`（不带参数为切换）、快捷指令「暂停或恢复记录」、Agent 接口 `GET/POST /v1/recording`、MCP `recording_get` / `recording_set`。
+- 面板打开时会显示「已暂停记录」胶囊。
+
+## 粘贴为文件
+
+- `PasteService.writeFile`：图片 → `PasteLite-yyyyMMdd-HHmmss.png`，文本 / 富文本 → `.txt`。链接、颜色、PDF、文件卡没有文件形态。
+- 用 `NSFilePromiseProvider` 实现：内容在接收方（访达、邮件）真正取用时才写进它的目标目录，本地不留临时文件。delegate 由 `PasteService` 持有 300 秒，保证活到对方取走为止。
+- 这条路径同样调用 `onWrite`，监听器会跳过这次自己写入的变化。
+- 坑：在主线程上 `readObjects` 文件承诺、或读它的「文件名」类型，系统会回头在主线程向 delegate 要文件名，自己等自己直到超时。测试里只看 `types`，文件名 / 类型 / 数据直接断言 `fileProposal(for:)`。
+
+## 二维码
+
+- `QRCode.generate`：`CIQRCodeGenerator` + CGContext 最近邻放大（每个模块占整数像素，四周 4 个模块静区），自动纠正个别环境的反色输出。
+- `QRCode.scan`：`VNDetectBarcodesRequest`（只开 `.qr`）。
+- 入口：预览层操作栏的二维码按钮（文本 / 富文本 / 链接）→ `QRCodeSheet`，可复制图片、存 PNG；图片工作台的「识别二维码」，结果可复制、打开（是网页链接时）或存成卡片（链接会存成链接卡）。
+
+## 文本变换与片段变量
+
+- `TextTransform` 共 19 种，`Group` 分五组（清理 / 大小写 / 标记 / 编码 / 日期），右键菜单按组加分隔线。
+- JSON 格式化 / 压缩走 `OrderedJSON`：自己解析成保序的树再输出，**键的先后和数字写法原样保留**。系统的 `JSONSerialization` 解析后键是按哈希乱序的，只去掉 `.sortedKeys` 并不能保序。嵌套超过 512 层的原样返回，不会把栈打爆。
+- 时间戳只认 10 位（秒）和 13 位（毫秒）。
+- 片段变量见 `SnippetExpander` 文件头注释的表格：`{date}` `{date+N}` `{date-N}` `{date:格式}`、`{time}`、`{datetime}`、`{year}` … `{weekday}`、`{clipboard}`、`{uuid}` `{uuid:lower}` `{uuid:hex}`。认不出的 `{...}` 原样保留。日期类变量随时区无关的方式测试（固定日历 + 固定「现在」）。
+
+## 命令执行（`CommandRunner`）
+
+- 标准输出和标准错误**边跑边读**：管道缓冲区约 64 KB，写满后子进程会阻塞在写上，先等它退出再读就会互相等到超时。
+- 超时先 `terminate()`，2 秒后仍不退出再 `SIGKILL`；之后不再等读取——命令派生的子进程也握着管道，等下去只会被拖很久。
+- 进程正常退出后最多再等 2 秒把输出读完（守护进程化的命令会把管道留给子进程）。读取按块累积，所以等不到 EOF 也能拿到已读到的部分。
+
+## 性能约定
+
+改这些地方前先看一眼，都是踩过的坑：
+
+- **每加一张卡只扫一遍历史。** 计算「哪些旧卡片被移除」用 id 集合求差（`HistoryRepository.removed(from:to:)`）。逐张在新列表里线性查找是 O(n²)：历史接近 2000 张时，200 次连续写入要跑好几分钟。
+- **去抖保存不持有数组副本。** 排队中的 `DispatchWorkItem` 只捕获一个快照盒子，每次更新替换引用；连续快速写入（导入、agent 批量创建）时不会同时攒着几百份完整历史。历史、动作卡、墓碑都写在一个串行队列上，去抖保存和 `flush` 不会交错。
+- **界面按数据版本缓存。** `PanelViewModel.count(for:)`、`HomeViewModel.stats`、`StatsViewModel.stats` 都只在仓库变化时重算；以前是每次重绘都扫一遍历史、还从磁盘读一次 `categories.json`。
+- **动作状态批量读取。** 打开面板时 `ModuleRegistry.currentValues(for:)` 按模块分组、组间并发，模块内可合并系统调用（音量与静音共用一条 `osascript`）。`currentValues` 必须是**协议要求**（带默认实现）——只写在 extension 里的方法通过协议类型调用不会动态派发，模块的合并实现永远执行不到。
+- **密钥、分类、统计不要在视图的 getter 里读磁盘。**
+
+## 测试约定
+
+`scripts/test.sh` 直接跑全部测试，不需要任何跳过参数。要守住三条：
+
+1. **不写真实的系统剪贴板。** 开发机上往往正跑着 PasteLite，测试往 `NSPasteboard.general` 写的东西会被记进真实历史并同步到 iCloud。需要 pasteboard 的用例用 `NSPasteboard(name:)`；视图模型的测试只接 `onPaste` / `onPasteFile` 回调，不调 `copy`、`copyMerged`。
+2. **不碰登录钥匙串。** 测试里建 `JSONHistoryStore` 时显式传 `cipher: AESGCMSecretCipher()`（随机密钥）。同一个文件「写后再读」的用例要复用同一个 cipher 实例。
+3. **Secret 验证要注入。** `PanelViewModel.secretGate` / `StackWindowController.secretGate` 默认会弹系统的 Touch ID；测试里换成直接放行或拒绝的闭包。
+
+另外：涉及异步结果时等「结果出现」（如 `notice != nil`），不要等「某个函数被调用了」——门禁返回和后续处理之间还隔一次调度。
+
+## 版本与发布
+
+- 版本号的唯一来源是 `Resources/Info.plist` 的 `CFBundleShortVersionString`。`AppVersion.current` 在打包成 .app 后读它；裸跑（`swift run`、测试）时用 `AppVersion.fallback` 兜底，所以 `AgentRouter` 的 health 不用跟着发版改。
+- `scripts/build-app.sh` 默认只编本机架构；设了 `PASTELITE_ARCHS="arm64 x86_64"` 就逐个架构 `swift build --triple` 再用 `lipo` 合并——不依赖 Xcode 的 xcbuild，只有 Command Line Tools 也能出通用二进制。
+- `.github/workflows/ci.yml` 在 Apple Silicon（macOS 26 / 15）和 Intel（macOS 26）上构建、测试、打包；`release.yml` 在推送 `v*` 标签时先校验「标签 = Info.plist 版本 = CHANGELOG 小节」，再出包发布。两条流水线都只用 `GITHUB_TOKEN`，没有仓库 Secret。
+- 发布包是 ad-hoc 签名（没有 Developer ID，也没有公证），所以 Release 附带 `SHA256SUMS`，README 里写了首次打开的放行步骤。
