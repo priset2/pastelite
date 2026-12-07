@@ -113,10 +113,13 @@ struct ClipCard: View {
     private var card: some View {
         ZStack {
             // 抬起的投影单独一层：模糊半径固定，只动透明度，避免逐帧重算高斯模糊
+            // 柔和落影：模糊的黑色剪影，内缩 2pt 避免卡片抗锯齿边缘漏出黑边
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(Color.black)
-                .shadow(color: .black.opacity(0.26), radius: 20, y: 12)
-                .opacity(isSelected ? 1 : 0)
+                .padding(2)
+                .blur(radius: 14)
+                .offset(y: 10)
+                .opacity(isSelected ? 0.34 : 0)
                 .allowsHitTesting(false)
 
             PaperUnderlay(corner: corner, index: index)
@@ -143,8 +146,8 @@ struct ClipCard: View {
         // 静态接触阴影 + 静态环境阴影；选中阴影由上面那层淡入
         .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
         .shadow(color: .black.opacity(0.08), radius: 8, y: 5)
-        .scaleEffect(isSelected ? 1.03 : 1)
-        .offset(y: isSelected ? -12 : 0)
+        .scaleEffect(isSelected ? 1.028 : 1)
+        .offset(y: isSelected ? -10 : 0)
         // 悬停本身会选中，抬卡只跟随 isSelected，避免两个动画同时改同一批属性
         .animation(Motion.spring, value: isSelected)
         .onHover { isHovering in

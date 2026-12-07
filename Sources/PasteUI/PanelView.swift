@@ -137,6 +137,7 @@ public struct PanelView: View {
             hints
         }
         .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .topTrailing) {
             if viewModel.stackCount > 0 {
                 stackPill
@@ -403,7 +404,9 @@ public struct PanelView: View {
                     }
                 }
                 .padding(.horizontal, 32)
-                .padding(.top, 14)
+                // 选中卡会放大上浮，上下留出舞台，避免被滚动区裁切
+                .padding(.top, 20)
+                .padding(.bottom, 30)
                 .background(
                     GeometryReader { geo in
                         Color.clear

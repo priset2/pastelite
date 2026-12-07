@@ -33,7 +33,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
         self.pasteService = pasteService
         self.ruleStore = ruleStore
         panel = Panel(
-            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 432),
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 470),
             styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
@@ -134,7 +134,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     private func layoutPanel() {
         let frame = ScreenTargeting.bottomCenter(
-            size: NSSize(width: 1200, height: 432),
+            size: NSSize(width: 1200, height: 470),
             preferredName: viewModel.settings.preferredScreenName,
             bottomInset: 10
         )
