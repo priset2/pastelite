@@ -101,6 +101,8 @@ public struct PanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 预览遮罩会 ignoresSafeArea 铺满窗口；统一裁成面板圆角，避免露出直角磨砂底
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         // 弹出/收起：缩放 + 上浮 + 清晰度一起插值，窗口本身直接上屏
         .scaleEffect(0.94 + 0.06 * progress, anchor: .bottom)
         .offset(y: (1 - progress) * 26)
