@@ -114,7 +114,7 @@ struct ClipCard: View {
                 }
             }
             Button("预览") { onPreview() }
-            if let onAskAI, case .clip(let item) = entry, !item.body.isEmpty {
+            if let onAskAI, case .clip(let item) = entry, !item.secret, !item.body.isEmpty {
                 Menu("用 AI 处理") {
                     ForEach(AIPromptTemplate.allCases) { template in
                         Button(template.title) { onAskAI(template) }
