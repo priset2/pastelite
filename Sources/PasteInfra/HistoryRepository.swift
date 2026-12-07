@@ -73,6 +73,23 @@ public final class HistoryRepository: ObservableObject {
         onChange?()
     }
 
+    /// 通用局部更新（OCR、Secret、片段标记等），只保存一次
+    public func update(_ itemID: UUID, _ mutate: (inout ClipItem) -> Void) {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        var item = items[index]
+        mutate(&item)
+        guard item != items[index] else { return }
+        items[index] = item
+        scheduleSave()
+        onChange?()
+    }
+
+    /// 写入图片 OCR 文本（空结果也记录，避免反复识别）
+    public func setOCRText(_ text: String, for itemID: UUID) {
+        let trimmed = String(text.prefix(4000)).trimmingCharacters(in: .whitespacesAndNewlines)
+        update(itemID) { $0.ocrText = trimmed }
+    }
+
     /// 编辑文本内容（只改正文，类型/分类/置顶保持）
     public func updateText(_ itemID: UUID, text: String) {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
@@ -103,8 +120,14 @@ public final class HistoryRepository: ObservableObject {
 
     /// 设置某条内容的分类（多选）
     public func setCategories(_ ids: [String], for itemID: UUID) {
+        setCategories(ids, for: itemID, pinIfNonEmpty: false)
+    }
+
+    /// 加入板块时顺手置顶：板块里的卡片不会被历史限额淘汰
+    public func setCategories(_ ids: [String], for itemID: UUID, pinIfNonEmpty: Bool) {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[index].categoryIDs = ids.isEmpty ? nil : ids
+        if pinIfNonEmpty, !ids.isEmpty { items[index].isPinned = true }
         scheduleSave()
         onChange?()
     }
@@ -113,7 +136,7 @@ public final class HistoryRepository: ObservableObject {
         items.removeAll { $0.id == item.id }
         if let name = item.imageFileName { imageStore.delete(fileName: name) }
         if let name = item.pdfFileName { imageStore.delete(fileName: name) }
-        tombstones.insert(item.fingerprint)
+        if !item.secret { tombstones.insert(item.fingerprint) }
         saveTombstones()
         scheduleSave()
         onChange?()

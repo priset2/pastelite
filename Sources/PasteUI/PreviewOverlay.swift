@@ -96,9 +96,18 @@ struct PreviewOverlay: View {
     private var content: some View {
         switch entry {
         case .clip(let item):
-            ClipPreviewContent(item: item, onSaveText: onSaveText,
-                               onSaveImage: onSaveImage, onCreateText: onCreateText,
-                               onPolish: onPolish, onSplitLinks: onSplitLinks)
+            if item.secret {
+                VStack(spacing: 10) {
+                    Image(systemName: "lock.fill").font(.system(size: 24)).foregroundStyle(.secondary)
+                    Text("Secret 卡片").font(.system(size: 14, weight: .semibold))
+                    Text("复制或粘贴前会要求 Touch ID / 登录密码").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ClipPreviewContent(item: item, onSaveText: onSaveText,
+                                   onSaveImage: onSaveImage, onCreateText: onCreateText,
+                                   onPolish: onPolish, onSplitLinks: onSplitLinks)
+            }
 
         case .actionTemplate(let def), .actionCard(_, let def):
             ActionPreviewContent(

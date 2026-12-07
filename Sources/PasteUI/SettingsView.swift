@@ -133,6 +133,13 @@ private struct GeneralTab: View {
             }
 
             Section {
+                Toggle("粘贴时默认使用纯文本", isOn: $settings.pastePlainTextByDefault)
+                Toggle("复制后自动加入粘贴队列", isOn: $settings.autoCollectStack)
+            } header: {
+                Text("粘贴")
+            }
+
+            Section {
                 Picker("历史记录上限", selection: $settings.historyLimit) {
                     ForEach(AppSettings.limitChoices, id: \.self) { Text("\($0) 条") }
                 }
@@ -165,6 +172,15 @@ private struct GeneralTab: View {
                 }
             } header: {
                 Text("权限")
+            }
+
+            Section {
+                HStack(spacing: 10) {
+                    Button("导出备份…") { viewModel.exportBackup() }
+                    Button("导入备份…") { viewModel.importBackup() }
+                }
+            } header: {
+                Text("备份")
             }
 
             Section {

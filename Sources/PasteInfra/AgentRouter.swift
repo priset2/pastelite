@@ -26,7 +26,7 @@ public final class AgentRouter {
                 registry: ModuleRegistry,
                 categoryStore: CategoryStore,
                 pasteService: PasteService,
-                version: String = "0.1.0") {
+                version: String = "0.2.0") {
         self.repository = repository
         self.registry = registry
         self.categoryStore = categoryStore

@@ -7,6 +7,8 @@ public struct StackWindowView: View {
     @ObservedObject var viewModel: StackWindowViewModel
     var onClose: () -> Void
     var onPaste: (StackRow) -> Void
+    var onPasteAll: () -> Void = {}
+    var onUndo: () -> Void = {}
 
     @State private var confirmingClear = false
 
@@ -15,10 +17,14 @@ public struct StackWindowView: View {
 
     public init(viewModel: StackWindowViewModel,
                 onClose: @escaping () -> Void,
-                onPaste: @escaping (StackRow) -> Void) {
+                onPaste: @escaping (StackRow) -> Void,
+                onPasteAll: @escaping () -> Void = {},
+                onUndo: @escaping () -> Void = {}) {
         self.viewModel = viewModel
         self.onClose = onClose
         self.onPaste = onPaste
+        self.onPasteAll = onPasteAll
+        self.onUndo = onUndo
     }
 
     public var body: some View {
@@ -157,6 +163,20 @@ public struct StackWindowView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
+            if !viewModel.rows.isEmpty {
+                Button("全部粘贴") { onPasteAll() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Palette.stack)
+                    .help("按顺序粘贴队列里的全部卡片")
+            }
+            if viewModel.canUndo {
+                Button("撤销") { onUndo() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .help("把刚粘贴的卡片放回队列")
+            }
             Spacer(minLength: 0)
             if !viewModel.rows.isEmpty {
                 Button("清空") { confirmingClear = true }

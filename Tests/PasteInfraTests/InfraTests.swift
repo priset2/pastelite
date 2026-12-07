@@ -381,3 +381,19 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
         #expect(items[0].kind == .link)
     }
 }
+
+@Suite("Secret 落盘加密") struct SecretPersistenceTests {
+    @Test("Secret 正文不写进 history.json，重新加载可还原") func encryptedHistory() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("SecretStore-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = JSONHistoryStore(directory: dir)
+        let item = ClipItem(kind: .text, text: "银行卡密码 123456", isSecret: true)
+        try store.save([item])
+        let raw = try String(contentsOf: store.fileURL, encoding: .utf8)
+        #expect(!raw.contains("银行卡密码"))
+        let loaded = try store.load()
+        #expect(loaded.first?.text == "银行卡密码 123456")
+        #expect(loaded.first?.secret == true)
+    }
+}

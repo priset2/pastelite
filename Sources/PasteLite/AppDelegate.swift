@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         container.onOpenSettings = { [weak self] in
             self?.container.settingsWindow.show()
         }
+
+        startOCRBackfill()
     }
 
     /// URL scheme：pastelite://ai、pastelite://panel、pastelite://settings?tab=ai
@@ -143,9 +145,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 复制时规则：例如从豆包复制的内容自动归入「豆包」分类
                 item = RuleEngine.applyCapture(item, bundleID: bundleID, appName: name, rules: container.ruleStore.rules)
                 container.repository.add(item)
+                if container.settings.autoCollectStack { _ = container.stackStore.push(item.id) }
+                indexImageText(for: item)
             }
         } catch {
             Log.clipboard.error("保存条目失败: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - 快捷指令 / 外部入口
+
+    func showPanel(search query: String? = nil) {
+        container.panelController.show()
+        if let query {
+            container.panelViewModel.query = query
+        }
+    }
+
+    @discardableResult
+    func addTextToHistory(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        container.repository.add(ClipItem(kind: .text, text: trimmed, sourceName: "快捷指令"))
+        return true
+    }
+
+    /// 直接粘贴最新一张非 Secret 卡片到当前前台应用
+    func pasteLatest() {
+        guard let item = container.repository.items.first(where: { !$0.secret }) else { return }
+        let target = NSWorkspace.shared.frontmostApplication
+        let prepared = RuleEngine.preparePaste(
+            item, plainText: container.settings.pastePlainTextByDefault,
+            bundleID: target?.bundleIdentifier, appName: target?.localizedName,
+            rules: container.ruleStore.rules
+        )
+        container.pasteService.write(prepared.item, plainText: prepared.plainText)
+        Task {
+            try? await container.pasteService.paste(into: target)
+        }
+    }
+
+    // MARK: - 图片文字索引
+
+    /// 复制进来的图片在后台跑一次 Vision OCR，结果写回条目并参与搜索
+    private func indexImageText(for item: ClipItem) {
+        guard item.kind == .image, item.ocrText == nil,
+              let fileName = item.imageFileName else { return }
+        let url = container.imageStore.url(for: fileName)
+        let repository = container.repository
+        Task { [weak self] in
+            let text = await Task.detached(priority: .utility) {
+                await ImageOCR.recognizeFile(at: url)
+            }.value
+            guard self != nil else { return }
+            repository.setOCRText(text, for: item.id)
+        }
+    }
+
+    /// 启动后空闲回填旧图片，一次最多 80 张，避免抢占前台资源
+    private func startOCRBackfill() {
+        let repository = container.repository
+        let store = container.imageStore
+        Task { [weak self] in
+            let pending = repository.items
+                .filter { $0.kind == .image && $0.ocrText == nil && $0.imageFileName != nil }
+                .prefix(80)
+            for item in pending {
+                guard self != nil, let fileName = item.imageFileName else { return }
+                let url = store.url(for: fileName)
+                let text = await Task.detached(priority: .background) {
+                    await ImageOCR.recognizeFile(at: url)
+                }.value
+                guard self != nil else { return }
+                repository.setOCRText(text, for: item.id)
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
         }
     }
 

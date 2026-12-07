@@ -165,7 +165,7 @@ public final class ICloudSyncService: ObservableObject {
             repository.mergeSynced(remote.items, remoteTombstones: remote.tombstones)
 
             // 4. 写出自己的快照 + 导出小图片（后台）
-            var toExport = repository.items.filter { $0.kind.isSyncable }.prefix(Self.maxSyncItems)
+            var toExport = repository.items.filter { $0.kind.isSyncable && !$0.secret }.prefix(Self.maxSyncItems)
             let tombstones = repository.tombstones
             try await Task.detached(priority: .utility) {
                 for index in toExport.indices where toExport[index].kind == .image {

@@ -59,7 +59,9 @@ public final class StackWindowController: NSObject {
         let root = StackWindowView(
             viewModel: viewModel,
             onClose: { [weak self] in self?.hide() },
-            onPaste: { [weak self] row in self?.paste(row) }
+            onPaste: { [weak self] row in self?.paste(row) },
+            onPasteAll: { [weak self] in self?.pasteAll() },
+            onUndo: { [weak self] in self?.viewModel.undoLastPaste() }
         )
         let hosting = NSHostingView(rootView: root)
         hosting.sizingOptions = []
@@ -159,6 +161,33 @@ public final class StackWindowController: NSObject {
 
     // MARK: - 粘贴
 
+    /// 依次粘贴队列里的全部卡片，每张之间留出系统处理的间隔
+    private func pasteAll() {
+        guard !viewModel.rows.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            for row in viewModel.rows {
+                let target = lastTarget ?? NSWorkspace.shared.frontmostApplication
+                guard let index = viewModel.take(row.id) else { continue }
+                let prepared = RuleEngine.preparePaste(
+                    row.item, plainText: false,
+                    bundleID: target?.bundleIdentifier, appName: target?.localizedName,
+                    rules: ruleStore?.rules ?? []
+                )
+                pasteService.write(prepared.item, plainText: prepared.plainText)
+                do {
+                    try await pasteService.paste(into: target)
+                } catch {
+                    viewModel.restore(row.id, at: index)
+                    viewModel.clearUndo()
+                    showError(error)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 260_000_000)
+            }
+        }
+    }
+
     private func paste(_ row: StackRow) {
         let target = lastTarget ?? NSWorkspace.shared.frontmostApplication
         guard let index = viewModel.take(row.id) else { return }
@@ -176,6 +205,7 @@ public final class StackWindowController: NSObject {
                 try await pasteService.paste(into: target)
             } catch {
                 viewModel.restore(row.id, at: index)
+                viewModel.clearUndo()
                 showError(error)
             }
         }

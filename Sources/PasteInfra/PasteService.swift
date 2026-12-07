@@ -82,6 +82,18 @@ public final class PasteService: PasteExecuting {
         }
     }
 
+    /// 当前系统剪贴板里的纯文本（片段变量 {clipboard} 用）
+    public var clipboardText: String? {
+        NSPasteboard.general.string(forType: .string)
+    }
+
+    /// 直接写一段纯文本（合并复制等）
+    public func writeText(_ text: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(text, forType: .string)
+    }
+
     public func write(_ item: ClipItem, plainText: Bool) {
         Self.write(to: .general, item: item, imageStore: imageStore, plainText: plainText)
         onWrite?()

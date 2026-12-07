@@ -64,6 +64,89 @@ public final class SettingsViewModel: ObservableObject {
         return category
     }
 
+    // MARK: - 备份
+
+    /// 导出历史、板块、规则与附件为一个 zip 包
+    public func exportBackup() {
+        let panel = NSSavePanel()
+        panel.title = "导出 PasteLite 备份"
+        panel.nameFieldStringValue = "PasteLite-\(Self.backupDateString()).zip"
+        panel.allowedContentTypes = [.zip]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try BackupService.export(
+                to: url,
+                items: repository.items,
+                categories: categories,
+                rules: ruleStore?.rules ?? [],
+                imagesDirectory: AppPaths.images
+            )
+            errorMessage = nil
+            showInfo("已导出 \(repository.items.count) 张卡片")
+        } catch {
+            errorMessage = "导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 导入备份并合并到当前历史；重复指纹跳过，附件按文件名补齐
+    public func importBackup() {
+        let panel = NSOpenPanel()
+        panel.title = "导入 PasteLite 备份"
+        panel.allowedContentTypes = [.zip]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let package = try BackupService.unpack(url)
+            defer { package.cleanup() }
+            let existing = Set(repository.items.map(\.fingerprint))
+            let imageSource = package.directory.appendingPathComponent("Images", isDirectory: true)
+            var imported = 0
+            for item in package.items where !existing.contains(item.fingerprint) {
+                for name in [item.imageFileName, item.pdfFileName].compactMap({ $0 }) {
+                    let source = imageSource.appendingPathComponent(name)
+                    let target = AppPaths.images.appendingPathComponent(name)
+                    if FileManager.default.fileExists(atPath: source.path),
+                       !FileManager.default.fileExists(atPath: target.path) {
+                        try? FileManager.default.copyItem(at: source, to: target)
+                    }
+                }
+                repository.add(item)
+                imported += 1
+            }
+            if let categoryStore {
+                var merged = categories
+                for category in package.categories where !merged.contains(where: { $0.id == category.id || $0.name == category.name }) {
+                    merged.append(category)
+                }
+                if merged.count != categories.count {
+                    categories = merged
+                    categoryStore.save(merged)
+                    onCategoriesChanged?()
+                }
+            }
+            if let ruleStore {
+                let ids = Set(ruleStore.rules.map(\.id))
+                for rule in package.rules where !ids.contains(rule.id) { ruleStore.add(rule) }
+            }
+            showInfo("已导入 \(imported) 张卡片")
+        } catch {
+            errorMessage = "导入失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func showInfo(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+    }
+
+    private static func backupDateString() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+
     // MARK: - Agent 接口
 
     /// 重新生成 token 后需要重启服务，由 AppContainer 注入

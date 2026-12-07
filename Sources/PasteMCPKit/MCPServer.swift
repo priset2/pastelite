@@ -11,7 +11,7 @@ public final class MCPServer: @unchecked Sendable {
     private let transport: AgentTransport
     private let version: String
 
-    public init(transport: AgentTransport, version: String = "0.1.0") {
+    public init(transport: AgentTransport, version: String = "0.2.0") {
         self.transport = transport
         self.version = version
     }

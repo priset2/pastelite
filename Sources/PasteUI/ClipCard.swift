@@ -10,11 +10,12 @@ struct ClipCard: View {
     let index: Int
     let isSelected: Bool
     let onHover: () -> Void
-    let onSelect: () -> Void
+    let onSelect: (Bool) -> Void
     let onActivate: () -> Void
     let onPreview: () -> Void
     let onCopy: () -> Void
     let onPastePlain: () -> Void
+    var onPasteTransform: ((TextTransform) -> Void)? = nil
     let onPin: () -> Void
     let onDelete: () -> Void
     var onAskAI: ((AIPromptTemplate) -> Void)? = nil
@@ -26,6 +27,11 @@ struct ClipCard: View {
     var category: ClipCategory? = nil
     var allCategories: [ClipCategory] = []
     var onToggleCategory: ((ClipCategory) -> Void)? = nil
+    var onToggleSnippet: (() -> Void)? = nil
+    var onToggleSecret: (() -> Void)? = nil
+    var markedCount: Int = 0
+    var onMergeCopy: (() -> Void)? = nil
+    var onAddMarkedToStack: (() -> Void)? = nil
 
     @State private var hovering = false
     @State private var thumbnail: NSImage?
@@ -64,7 +70,25 @@ struct ClipCard: View {
             Button("粘贴") { onActivate() }
             if case .clip = entry {
                 Button("以纯文本粘贴") { onPastePlain() }
+                if let onPasteTransform {
+                    Menu("转换并粘贴") {
+                        ForEach(TextTransform.allCases) { transform in
+                            Button(transform.title) { onPasteTransform(transform) }
+                        }
+                    }
+                }
                 Button("复制") { onCopy() }
+                if markedCount > 1, let onMergeCopy, let onAddMarkedToStack {
+                    Button("合并复制 \(markedCount) 张") { onMergeCopy() }
+                    Button("全部加入粘贴队列") { onAddMarkedToStack() }
+                }
+                if case .clip(let item) = entry, item.kind == .text || item.kind == .richText,
+                   let onToggleSnippet {
+                    Button(item.snippet ? "取消片段" : "存为片段") { onToggleSnippet() }
+                }
+                if case .clip(let item) = entry, let onToggleSecret {
+                    Button(item.secret ? "取消 Secret" : "标记为 Secret") { onToggleSecret() }
+                }
                 if stackPosition == nil {
                     if let onAddToStack {
                         Button("加入粘贴栈") { onAddToStack() }
@@ -75,7 +99,7 @@ struct ClipCard: View {
             }
             Divider()
             if case .clip(let item) = entry, !allCategories.isEmpty, let onToggleCategory {
-                Menu("分类") {
+                Menu("板块") {
                     ForEach(allCategories) { category in
                         Button {
                             onToggleCategory(category)
@@ -262,6 +286,17 @@ struct ClipCard: View {
     @ViewBuilder
     private var content: some View {
         switch entry {
+        case .clip(let item) where item.secret:
+            VStack(spacing: 8) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.secondary)
+                Text("Secret")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
         case .clip(let item) where item.kind == .image:
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -312,7 +347,7 @@ struct ClipCard: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 64, height: 64)
-                Text(item.body)
+                Text(item.displayBody)
                     .font(.system(size: 13))
                     .lineLimit(3)
                     .multilineTextAlignment(.center)
@@ -322,7 +357,7 @@ struct ClipCard: View {
             .padding(12)
 
         case .clip(let item):
-            Text(item.body)
+            Text(item.displayBody)
                 .font(.system(size: 15))
                 .lineLimit(9)
                 .truncationMode(.tail)
@@ -419,7 +454,7 @@ struct ClipCard: View {
 
     private func handleClick(doubleClick: Bool) {
         switch entry.clickIntent(doubleClick: doubleClick) {
-        case .select: onSelect()
+        case .select: onSelect(NSEvent.modifierFlags.contains(.command) || NSEvent.modifierFlags.contains(.shift))
         case .copy: onCopy()
         case .activate: onActivate()
         }

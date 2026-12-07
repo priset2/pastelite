@@ -24,6 +24,8 @@ public struct PanelView: View {
     @State private var isCreatingCategory = false
     @State private var newCategoryName = ""
     @FocusState private var newCategoryFocused: Bool
+    @State private var renamingCategory: ClipCategory?
+    @State private var renameText = ""
 
     public init(viewModel: PanelViewModel) {
         self.viewModel = viewModel
@@ -112,6 +114,19 @@ public struct PanelView: View {
         .onAppear {
             searchFocused = true
             if progress > 0 { withAnimation(Motion.reveal) { appeared = true } }
+        }
+        .alert("重命名板块", isPresented: Binding(
+            get: { renamingCategory != nil },
+            set: { if !$0 { renamingCategory = nil } }
+        )) {
+            TextField("名称", text: $renameText)
+            Button("保存") {
+                if let category = renamingCategory {
+                    viewModel.renameCategory(category, to: renameText)
+                }
+                renamingCategory = nil
+            }
+            Button("取消", role: .cancel) { renamingCategory = nil }
         }
         .onChange(of: progress) { _, value in
             if value > 0 {
@@ -248,6 +263,13 @@ public struct PanelView: View {
                     }
                 }
 
+                if viewModel.count(for: .snippets) > 0 {
+                    chip(title: "片段", color: Palette.color(for: .text), symbol: "text.badge.plus",
+                         isSelected: viewModel.filter == .snippets) {
+                        viewModel.select(.snippets)
+                    }
+                }
+
                 if viewModel.count(for: .actions) > 0 {
                     chip(title: "动作", color: Palette.action, symbol: "slider.horizontal.3",
                          isSelected: viewModel.filter == .actions) {
@@ -273,7 +295,11 @@ public struct PanelView: View {
                         viewModel.select(.custom(category.id))
                     }
                     .contextMenu {
-                        Button("删除分类", role: .destructive) { viewModel.deleteCategory(category) }
+                        Button("重命名板块") {
+                            renamingCategory = category
+                            renameText = category.name
+                        }
+                        Button("删除板块", role: .destructive) { viewModel.deleteCategory(category) }
                     }
                 }
 
@@ -288,7 +314,7 @@ public struct PanelView: View {
     @ViewBuilder
     private var newCategoryControl: some View {
         if isCreatingCategory {
-            TextField("自定义分类", text: $newCategoryName)
+            TextField("板块名称", text: $newCategoryName)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
                 .focused($newCategoryFocused)
@@ -321,7 +347,7 @@ public struct PanelView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
-            .help("新建自定义分类")
+            .help("新建板块")
         }
     }
 
@@ -367,11 +393,14 @@ public struct PanelView: View {
                             index: index,
                             isSelected: viewModel.selection == entry.id,
                             onHover: { viewModel.hoverSelect(entry.id) },
-                            onSelect: { viewModel.select(entry.id) },
+                            onSelect: { extending in viewModel.select(entry.id, extending: extending) },
                             onActivate: { viewModel.activate(entry) },
                             onPreview: { viewModel.select(entry.id); viewModel.openPreview() },
                             onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
                             onPastePlain: { if case .clip(let item) = entry { viewModel.paste(item, plainText: true) } },
+                            onPasteTransform: { transform in
+                                if case .clip(let item) = entry { viewModel.paste(item, transform: transform) }
+                            },
                             onPin: { viewModel.togglePin(entry) },
                             onDelete: { viewModel.delete(entry) },
                             onAskAI: { template in
@@ -388,7 +417,16 @@ public struct PanelView: View {
                             allCategories: viewModel.categories,
                             onToggleCategory: { category in
                                 if case .clip(let item) = entry { viewModel.toggle(category, for: item) }
-                            }
+                            },
+                            onToggleSnippet: {
+                                if case .clip(let item) = entry { viewModel.toggleSnippet(item) }
+                            },
+                            onToggleSecret: {
+                                if case .clip(let item) = entry { viewModel.toggleSecret(item) }
+                            },
+                            markedCount: viewModel.markedIDs.count,
+                            onMergeCopy: { viewModel.copyMerged() },
+                            onAddMarkedToStack: { viewModel.addMarkedToStack() }
                         )
                         .id(entry.id)
                         .opacity(appeared ? 1 : 0)

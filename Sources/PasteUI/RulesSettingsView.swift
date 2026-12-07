@@ -41,7 +41,7 @@ private struct RulesList: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("自动化规则")
                         .font(.title3.weight(.semibold))
-                    Text("把重复的整理交给规则：从某个应用复制时自动归入分类，粘到某个应用时自动转成纯文本。")
+                    Text("把重复的整理交给规则：从某个应用复制时自动归入板块，粘到某个应用时自动转成纯文本。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -90,7 +90,7 @@ private struct RulesList: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    example("从豆包复制 → 归入「豆包」分类：复制进来的文字自动带上分类，面板里一点就能筛出来。")
+                    example("从豆包复制 → 归入「豆包」板块：复制进来的文字自动带上分类，面板里一点就能筛出来。")
                     example("粘贴到 iTerm → 纯文本：网页里带格式的代码不会再带一堆样式。")
                     example("规则只在该应用是来源 / 目标时生效，不影响其他地方的正常粘贴。")
                 }
@@ -362,7 +362,7 @@ private struct RuleEditorSheet: View {
                             }
                         }
                         HStack(spacing: 8) {
-                            TextField("新建分类", text: $newCategoryName, prompt: Text("分类名称"))
+                            TextField("新建板块", text: $newCategoryName, prompt: Text("分类名称"))
                             Button("新建") {
                                 if let category = viewModel.createCategory(named: newCategoryName) {
                                     categoryID = category.id

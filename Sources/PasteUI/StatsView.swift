@@ -94,7 +94,7 @@ public struct StatsView: View {
                     .frame(maxWidth: .infinity)
                 }
                 if !stats.categories.isEmpty {
-                    listCard(title: "分类分布", symbol: "tag.fill",
+                    listCard(title: "板块分布", symbol: "tag.fill",
                              slices: Array(stats.categories.prefix(6)),
                              tint: .accentColor)
                 }

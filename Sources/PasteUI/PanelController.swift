@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 import PasteCore
 import PasteInfra
@@ -187,7 +188,15 @@ public final class PanelController: NSObject, NSWindowDelegate {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panel.isKeyWindow, self.viewModel.handleKey(event) else { return event }
+            guard let self, self.panel.isKeyWindow else { return event }
+            // 搜索框 / 板块输入框正在编辑时，⌘A、⌘C、⌘Z 交给文本编辑器
+            if event.modifierFlags.contains(.command),
+               let editor = self.panel.firstResponder as? NSTextView,
+               editor.isEditable,
+               [kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_Z].contains(Int(event.keyCode)) {
+                return event
+            }
+            guard self.viewModel.handleKey(event) else { return event }
             return nil
         }
     }

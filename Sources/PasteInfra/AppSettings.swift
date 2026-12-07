@@ -64,6 +64,8 @@ public final class AppSettings: ObservableObject {
         static let syncEnabled = "syncEnabled"
         static let agentAPIEnabled = "agentAPIEnabled"
         static let agentAPIPort = "agentAPIPort"
+        static let pastePlainTextByDefault = "pastePlainTextByDefault"
+        static let autoCollectStack = "autoCollectStack"
     }
 
     private let defaults: UserDefaults
@@ -100,6 +102,14 @@ public final class AppSettings: ObservableObject {
             defaults.set(agentAPIEnabled, forKey: Keys.agentAPIEnabled)
             if oldValue != agentAPIEnabled { onAgentAPIChanged?(agentAPIEnabled) }
         }
+    }
+    /// 粘贴时默认只写字，不带富文本格式
+    @Published public var pastePlainTextByDefault: Bool {
+        didSet { defaults.set(pastePlainTextByDefault, forKey: Keys.pastePlainTextByDefault) }
+    }
+    /// 复制到支持粘贴队列的应用时自动入队（默认关闭）
+    @Published public var autoCollectStack: Bool {
+        didSet { defaults.set(autoCollectStack, forKey: Keys.autoCollectStack) }
     }
     /// Agent 接口端口
     @Published public var agentAPIPort: Int {
@@ -146,6 +156,8 @@ public final class AppSettings: ObservableObject {
         self.historyLimit = storedLimit > 0 ? storedLimit : 500
         self.launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
         self.excludedApps = defaults.dictionary(forKey: Keys.excludedApps) as? [String: String] ?? [:]
+        self.pastePlainTextByDefault = defaults.bool(forKey: Keys.pastePlainTextByDefault)
+        self.autoCollectStack = defaults.bool(forKey: Keys.autoCollectStack)
         self.agentAPIEnabled = defaults.bool(forKey: Keys.agentAPIEnabled)
         let storedPort = defaults.integer(forKey: Keys.agentAPIPort)
         self.agentAPIPort = storedPort > 0 ? storedPort : 47820

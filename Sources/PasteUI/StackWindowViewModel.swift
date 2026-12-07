@@ -39,6 +39,10 @@ public final class StackWindowViewModel: ObservableObject {
     @Published public var reordering = false
     /// 行数变化时通知窗口重新计算高度
     public var onLayoutChange: (() -> Void)?
+    /// 最近一次粘贴的卡片，用于撤销
+    @Published public private(set) var undoTitle: String?
+    private var undoClipID: UUID?
+    private var undoIndex: Int?
 
     private let repository: HistoryRepository
     private let stackStore: StackStore
@@ -122,8 +126,28 @@ public final class StackWindowViewModel: ObservableObject {
     /// 粘贴前先出队；失败时用 `restore` 放回原位
     public func take(_ id: UUID) -> Int? {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        undoClipID = id
+        undoIndex = index
+        undoTitle = rows[index].title
         stackStore.remove(id)
         return index
+    }
+
+    public var canUndo: Bool { undoClipID != nil }
+
+    /// 撤销最近一次粘贴：按原位置放回队列
+    @discardableResult
+    public func undoLastPaste() -> Bool {
+        guard let id = undoClipID, let index = undoIndex else { return false }
+        stackStore.restore(id, at: index)
+        clearUndo()
+        return true
+    }
+
+    public func clearUndo() {
+        undoClipID = nil
+        undoIndex = nil
+        undoTitle = nil
     }
 
     public func restore(_ id: UUID, at index: Int) {

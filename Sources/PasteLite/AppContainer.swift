@@ -70,6 +70,9 @@ final class AppContainer {
             }
         })
 
+        // 场景卡片：复用已注册动作，按顺序执行
+        registry.register(SceneModule(registry: registry))
+
         pasteService.onWrite = { [watcher] in watcher.sync() }
 
         settings.$historyLimit

@@ -68,6 +68,18 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
     /// 所属分类（可多选）。旧数据没有这个字段，解码为 nil
     public var categoryIDs: [String]?
 
+    /// 图片 OCR 文本：后台用 Vision 识别后写回，参与搜索
+    public var ocrText: String?
+
+    /// Secret 卡片：卡片正文默认遮罩，复制/粘贴前验证身份
+    public var isSecret: Bool?
+
+    /// 文本片段：粘贴时展开 {date}、{time}、{clipboard} 等变量
+    public var isSnippet: Bool?
+
+    /// Secret 内容在磁盘上的 AES-GCM 密文；内存中解码后清空
+    public var secretPayload: Data?
+
     public init(
         id: UUID = UUID(),
         createdAt: Date = Date(),
@@ -87,7 +99,11 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         sourceBundleID: String? = nil,
         sourceName: String? = nil,
         isPinned: Bool = false,
-        categoryIDs: [String]? = nil
+        categoryIDs: [String]? = nil,
+        ocrText: String? = nil,
+        isSecret: Bool? = nil,
+        isSnippet: Bool? = nil,
+        secretPayload: Data? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -108,10 +124,39 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         self.sourceName = sourceName
         self.isPinned = isPinned
         self.categoryIDs = categoryIDs
+        self.ocrText = ocrText
+        self.isSecret = isSecret
+        self.isSnippet = isSnippet
+        self.secretPayload = secretPayload
     }
 
     /// 非可选访问入口
     public var categoryList: [String] { categoryIDs ?? [] }
+    public var secret: Bool { isSecret ?? false }
+    public var snippet: Bool { isSnippet ?? false }
+    /// 卡片上可以展示的正文；Secret 卡片默认遮罩
+    public var displayBody: String { secret ? "••••••••" : body }
+
+    /// 片段变量展开：{date}、{time}、{datetime}、{clipboard}、{uuid}
+    public func expandedSnippetText(clipboard: String?) -> String {
+        guard snippet, let text else { return text ?? "" }
+        let now = Date()
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "zh_CN")
+        date.dateFormat = "yyyy-MM-dd"
+        let time = DateFormatter()
+        time.locale = Locale(identifier: "zh_CN")
+        time.dateFormat = "HH:mm"
+        let datetime = DateFormatter()
+        datetime.locale = Locale(identifier: "zh_CN")
+        datetime.dateFormat = "yyyy-MM-dd HH:mm"
+        return text
+            .replacingOccurrences(of: "{date}", with: date.string(from: now))
+            .replacingOccurrences(of: "{time}", with: time.string(from: now))
+            .replacingOccurrences(of: "{datetime}", with: datetime.string(from: now))
+            .replacingOccurrences(of: "{clipboard}", with: clipboard ?? "")
+            .replacingOccurrences(of: "{uuid}", with: UUID().uuidString)
+    }
 
     /// 用于去重的内容指纹
     public var fingerprint: String {
@@ -182,8 +227,11 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         }
     }
 
-    /// 便于搜索的全文
+    /// 便于搜索的全文；Secret 卡片不把正文交给搜索索引
     public var searchableText: String {
-        [body, footer, sourceName ?? ""].joined(separator: "\n")
+        if secret {
+            return [headline, footer, sourceName ?? ""].joined(separator: "\n")
+        }
+        return [body, footer, sourceName ?? "", ocrText ?? ""].joined(separator: "\n")
     }
 }

@@ -6,5 +6,6 @@ public enum PanelFilter: Hashable {
     case kind(ClipKind)
     case actions
     case stack
+    case snippets
     case custom(String)
 }

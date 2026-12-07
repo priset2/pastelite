@@ -31,9 +31,13 @@ public final class PanelViewModel: ObservableObject {
         didSet { if filter != oldValue { invalidateFilteredEntries() } }
     }
     @Published public var notice: String?
+    /// ⌘ 点选的卡片（多选）；普通点选会清空
+    @Published public private(set) var markedIDs: Set<String> = []
     @Published public private(set) var isExecuting = false
     /// 从粘贴栈弹出后等待结果；失败时用来还原队首
     public private(set) var pendingStackRestoreID: UUID?
+    /// 最近一次从队列粘贴的位置，用于 ⌘Z 撤销
+    private var lastStackPaste: (id: UUID, index: Int)?
 
     private let categoryStore: CategoryStore
     public let stackStore: StackStore
@@ -165,6 +169,11 @@ public final class PanelViewModel: ObservableObject {
             }
         case .stack:
             base = stackItems.map { CardEntry.clip($0) }
+        case .snippets:
+            base = base.filter { entry in
+                guard case .clip(let item) = entry else { return false }
+                return item.snippet
+            }
         case .custom(let id):
             base = base.filter { entry in
                 guard case .clip(let item) = entry else { return false }
@@ -175,7 +184,15 @@ public final class PanelViewModel: ObservableObject {
         if keyword.isEmpty {
             result = base
         } else {
-            result = base.filter { $0.searchableText.localizedCaseInsensitiveContains(keyword) }
+            let search = ClipSearchQuery.parse(keyword)
+            result = base.filter { entry in
+                switch entry {
+                case .clip(let item):
+                    return search.matches(item)
+                case .actionTemplate, .actionCard:
+                    return search.matchesAction(searchableText: entry.searchableText)
+                }
+            }
         }
         filteredCache = result
         filteredCacheKey = key
@@ -308,12 +325,70 @@ public final class PanelViewModel: ObservableObject {
     }
 
     public func select(_ id: String) {
+        select(id, extending: false)
+    }
+
+    /// extending = ⌘ 点选：切换多选；否则恢复单选
+    public func select(_ id: String, extending: Bool) {
         selectionFollowsHover = false
+        if extending {
+            if markedIDs.contains(id) { markedIDs.remove(id) } else { markedIDs.insert(id) }
+            selection = id
+            pendingDestructiveID = nil
+            return
+        }
+        markedIDs.removeAll()
         if selection != id {
             selection = id
             pendingDestructiveID = nil
             if previewEntry != nil { openPreview() }
         }
+    }
+
+    public func isMarked(_ entry: CardEntry) -> Bool { markedIDs.contains(entry.id) }
+
+    /// 当前多选的卡片；没有多选时回落到单张选中
+    public var markedEntries: [CardEntry] {
+        let ids = markedIDs
+        guard !ids.isEmpty else { return selectedEntry.map { [$0] } ?? [] }
+        return filteredEntries.filter { ids.contains($0.id) }
+    }
+
+    /// 合并复制：多张卡片按面板顺序用换行拼接后写入剪贴板
+    public func copyMerged() {
+        let entries = markedEntries
+        guard !entries.isEmpty else { return }
+        if entries.count == 1, case .clip(let item) = entries[0] {
+            copy(item)
+            return
+        }
+        let text = entries.compactMap { entry -> String? in
+            guard case .clip(let item) = entry, !item.secret else { return nil }
+            return item.snippet ? item.expandedSnippetText(clipboard: pasteService.clipboardText) : item.body
+        }.joined(separator: "\n")
+        guard !text.isEmpty else { return }
+        pasteService.writeText(text)
+        showNotice("已合并复制 \(entries.count) 张卡片")
+    }
+
+    /// 把多选卡片一次加入粘贴队列
+    public func addMarkedToStack() {
+        let entries = markedEntries
+        guard !entries.isEmpty else { return }
+        var added = 0
+        for entry in entries {
+            guard case .clip(let item) = entry else { continue }
+            if stackStore.push(item.id).didAdd { added += 1 }
+        }
+        if added > 0 { showNotice("已加入粘贴队列 \(added) 张") }
+    }
+
+    /// ⌘A：把当前筛选下的内容卡片全部标记
+    public func markAllVisible() {
+        markedIDs = Set(filteredEntries.compactMap { entry in
+            guard case .clip = entry else { return nil }
+            return entry.id
+        })
     }
 
     public func moveSelection(_ offset: Int) {
@@ -336,8 +411,7 @@ public final class PanelViewModel: ObservableObject {
     public func activate(_ entry: CardEntry) {
         switch entry {
         case .clip(let item):
-            previewEntry = nil
-            onPaste?(item, false)
+            paste(item, plainText: settings.pastePlainTextByDefault)
         case .actionTemplate:
             select(entry.id)
             openPreview()
@@ -346,14 +420,64 @@ public final class PanelViewModel: ObservableObject {
         }
     }
 
-    public func paste(_ item: ClipItem, plainText: Bool = false) {
+    public func paste(_ item: ClipItem, plainText: Bool = false, transform: TextTransform? = nil) {
+        if item.secret {
+            Task { [weak self] in
+                guard let self else { return }
+                guard await SecretGate.authenticate() else {
+                    self.showNotice("未通过验证，未粘贴")
+                    return
+                }
+                self.performPaste(item, plainText: plainText, transform: transform)
+            }
+            return
+        }
+        performPaste(item, plainText: plainText, transform: transform)
+    }
+
+    private func performPaste(_ item: ClipItem, plainText: Bool, transform: TextTransform?) {
         withAnimation(.easeIn(duration: 0.12)) { previewEntry = nil }
-        onPaste?(item, plainText)
+        var output = item
+        var plain = plainText
+        if item.snippet {
+            output.text = item.expandedSnippetText(clipboard: pasteService.clipboardText)
+            output.kind = .text
+            output.urlString = nil
+            output.richTextData = nil
+            output.htmlData = nil
+            plain = true
+        }
+        if let transform {
+            output.text = transform.apply(to: output.body)
+            output.kind = .text
+            output.urlString = nil
+            output.richTextData = nil
+            output.htmlData = nil
+            plain = true
+        }
+        onPaste?(output, plain)
     }
 
     public func copy(_ item: ClipItem) {
+        if item.secret {
+            Task { [weak self] in
+                guard let self else { return }
+                guard await SecretGate.authenticate(reason: "验证后复制 Secret 卡片") else {
+                    self.showNotice("未通过验证，未复制")
+                    return
+                }
+                self.pasteService.write(item, plainText: false)
+                self.showNotice("已复制")
+            }
+            return
+        }
         pasteService.write(item, plainText: false)
         showNotice("已复制")
+    }
+
+    public func toggleSecret(_ item: ClipItem) {
+        repository.update(item.id) { $0.isSecret = $0.secret ? nil : true }
+        showNotice(item.secret ? "已取消 Secret" : "已标记为 Secret")
     }
 
     // MARK: - 简单编辑
@@ -475,8 +599,17 @@ public final class PanelViewModel: ObservableObject {
             return
         }
         pendingStackRestoreID = item.id
+        lastStackPaste = (item.id, 0)
         stackStore.popNext()
         onPaste?(item, false)
+    }
+
+    /// 撤销最近一次队列粘贴：放回队首
+    public func undoStackPaste() {
+        guard let last = lastStackPaste else { return }
+        stackStore.restore(last.id, at: last.index)
+        lastStackPaste = nil
+        showNotice("已撤销队列粘贴")
     }
 
     public func pasteSucceeded() {
@@ -520,6 +653,15 @@ public final class PanelViewModel: ObservableObject {
         return category
     }
 
+    public func renameCategory(_ category: ClipCategory, to rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != category.name else { return }
+        guard let index = categories.firstIndex(where: { $0.id == category.id }) else { return }
+        categories[index].name = name
+        categoryStore.save(categories)
+        showNotice("已重命名为「\(name)」")
+    }
+
     public func deleteCategory(_ category: ClipCategory) {
         categories.removeAll { $0.id == category.id }
         categoryStore.save(categories)
@@ -529,6 +671,16 @@ public final class PanelViewModel: ObservableObject {
         }
     }
 
+    /// 文本卡片存为片段 / 取消片段
+    public func toggleSnippet(_ item: ClipItem) {
+        guard item.kind == .text || item.kind == .richText else {
+            showNotice("只有文本卡片可以存为片段")
+            return
+        }
+        repository.update(item.id) { $0.isSnippet = $0.snippet ? nil : true }
+        showNotice(item.snippet ? "已取消片段" : "已存为片段")
+    }
+
     public func toggle(_ category: ClipCategory, for item: ClipItem) {
         var ids = item.categoryList
         if let index = ids.firstIndex(of: category.id) {
@@ -536,7 +688,7 @@ public final class PanelViewModel: ObservableObject {
         } else {
             ids.append(category.id)
         }
-        repository.setCategories(ids, for: item.id)
+        repository.setCategories(ids, for: item.id, pinIfNonEmpty: true)
     }
 
     /// 把当前选中的内容卡片加入 / 移出第 N 个分类（⇧⌘1–9）
@@ -576,6 +728,8 @@ public final class PanelViewModel: ObservableObject {
             return repository.actionCards.count
         case .stack:
             return stackItems.count
+        case .snippets:
+            return repository.items.filter(\.snippet).count
         case .custom(let id):
             return repository.items.filter { $0.categoryList.contains(id) }.count
         }
@@ -607,7 +761,7 @@ public final class PanelViewModel: ObservableObject {
         guard let entry = previewEntry else { return }
         switch entry {
         case .clip(let item):
-            paste(item)
+            paste(item, plainText: settings.pastePlainTextByDefault)
         case .actionTemplate(let def), .actionCard(_, let def):
             execute(definition: def, value: previewValue)
         }
@@ -724,16 +878,36 @@ public final class PanelViewModel: ObservableObject {
                 pasteNextFromStack()
                 return true
             }
+            if flags.contains(.option), case .clip(let item)? = selectedEntry {
+                paste(item, plainText: true)
+                return true
+            }
             if previewEntry != nil { confirmPreview() } else { activateSelected() }
             return true
         case kVK_ANSI_S:
             guard command else { return false }
+            if !markedIDs.isEmpty {
+                addMarkedToStack()
+                return true
+            }
             guard let entry = selectedEntry else { return true }
             if flags.contains(.shift) {
                 if case .clip(let item) = entry { removeFromStack(item) }
             } else {
                 addToStack(entry)
             }
+            return true
+        case kVK_ANSI_C:
+            guard command else { return false }
+            copyMerged()
+            return true
+        case kVK_ANSI_A:
+            guard command else { return false }
+            markAllVisible()
+            return true
+        case kVK_ANSI_Z:
+            guard command else { return false }
+            undoStackPaste()
             return true
         case kVK_Space:
             guard !command, query.isEmpty else { return false }
