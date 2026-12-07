@@ -47,26 +47,92 @@ final class LinkPreviewStore: ObservableObject {
     func cached(_ url: URL) -> LPLinkMetadata? { metadata[url.absoluteString] }
 }
 
-/// 系统 LinkPresentation 的原生链接卡（图标 / 标题 / 摘要 / 题图都由系统抓取和排版）
-struct LinkPresentationView: NSViewRepresentable {
+/// 紧凑链接卡：站点图标 + 标题 + 域名，有题图时用左侧小缩略图。
+/// 不用 LPLinkView 铺满高度，避免只有图标或纯白题图的站点出现大片空白。
+private struct LinkMetadataCard: View {
     let metadata: LPLinkMetadata
+    let url: URL
 
-    func makeNSView(context: Context) -> LPLinkView {
-        let view = LPLinkView(metadata: metadata)
-        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        view.setContentHuggingPriority(.defaultLow, for: .vertical)
-        return view
+    @State private var icon: NSImage?
+    @State private var hero: NSImage?
+
+    private var title: String {
+        let value = metadata.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? (url.host ?? url.absoluteString) : value
     }
 
-    func updateNSView(_ view: LPLinkView, context: Context) {
-        view.metadata = metadata
+    var body: some View {
+        HStack(spacing: 12) {
+            thumbView
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                Text(url.host ?? url.absoluteString)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.8)
+        )
+        .onAppear(perform: loadImages)
+    }
+
+    @ViewBuilder
+    private var thumbView: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+            if let hero {
+                Image(nsImage: hero)
+                    .resizable()
+                    .scaledToFill()
+            } else if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(10)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 18, weight: .light))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 88, height: 60)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
+        )
+    }
+
+    private func loadImages() {
+        load(metadata.iconProvider) { icon = $0 }
+        load(metadata.imageProvider) { hero = $0 }
+    }
+
+    private func load(_ provider: NSItemProvider?, assign: @escaping (NSImage) -> Void) {
+        guard let provider else { return }
+        provider.loadObject(ofClass: NSImage.self) { object, _ in
+            guard let image = object as? NSImage else { return }
+            DispatchQueue.main.async { assign(image) }
+        }
     }
 }
 
 /// 链接预览内容：加载中 / 失败 / 富链接卡，下方保留完整 URL 与操作
 struct LinkPreviewBody: View {
     let item: ClipItem
-    let onCopy: () -> Void
     let onEdit: () -> Void
 
     @ObservedObject private var store = LinkPreviewStore.shared
@@ -84,27 +150,16 @@ struct LinkPreviewBody: View {
                     Text(url.absoluteString)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                         .textSelection(.enabled)
                     Spacer(minLength: 8)
-                    Button {
+                    PillButton(title: "打开", symbol: "arrow.up.right.square") {
                         NSWorkspace.shared.open(url)
-                    } label: {
-                        Label("打开", systemImage: "arrow.up.right.square")
                     }
-                    .controlSize(.small)
-                    Button {
-                        onCopy()
-                    } label: {
-                        Label("复制链接", systemImage: "doc.on.doc")
-                    }
-                    .controlSize(.small)
-                    Button {
+                    PillButton(title: "编辑", symbol: "pencil") {
                         onEdit()
-                    } label: {
-                        Label("编辑", systemImage: "pencil")
                     }
-                    .controlSize(.small)
                 }
             } else {
                 Text("链接地址无法解析")
@@ -119,11 +174,7 @@ struct LinkPreviewBody: View {
     @ViewBuilder
     private func preview(_ url: URL) -> some View {
         if let metadata = store.cached(url) {
-            LinkPresentationView(metadata: metadata)
-                .frame(maxWidth: .infinity)
-                // 只有站点图标时收紧高度，避免系统链接卡里出现大片空白
-                .frame(height: metadata.imageProvider == nil ? 116 : 190)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            LinkMetadataCard(metadata: metadata, url: url)
         } else if store.didFail(url) {
             failedPlaceholder(url)
         } else {

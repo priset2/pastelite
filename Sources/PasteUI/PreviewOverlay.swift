@@ -51,8 +51,12 @@ struct PreviewOverlay: View {
         guard case .clip(let item) = entry else { return 234 }
         switch item.kind {
         case .image, .pdf, .color: return 300
-        case .text: return 310
-        case .link: return 360
+        case .text:
+            // 短文本收紧卡片，避免正文一行、下面空一大片
+            let lines = item.body.split(separator: "\n", omittingEmptySubsequences: false)
+                .reduce(0) { $0 + max(1, Int(ceil(Double($1.count) / 42))) }
+            return min(310, max(250, CGFloat(190 + lines * 20)))
+        case .link: return 264
         case .richText: return 260
         case .file: return 240
         default: return 210
@@ -94,8 +98,7 @@ struct PreviewOverlay: View {
         case .clip(let item):
             ClipPreviewContent(item: item, onSaveText: onSaveText,
                                onSaveImage: onSaveImage, onCreateText: onCreateText,
-                               onPolish: onPolish, onSplitLinks: onSplitLinks,
-                               onCopy: onCopy)
+                               onPolish: onPolish, onSplitLinks: onSplitLinks)
 
         case .actionTemplate(let def), .actionCard(_, let def):
             ActionPreviewContent(
@@ -108,28 +111,37 @@ struct PreviewOverlay: View {
     // MARK: - 操作
 
     private var actions: some View {
-        HStack(spacing: 10) {
-            if case .clip(let item) = entry, !item.footer.isEmpty {
-                Text(item.footer).font(.system(size: 12)).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            if case .clip(let item) = entry, !item.footer.isEmpty, item.kind != .link {
+                Text(item.footer)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
             }
-            Spacer()
+            Spacer(minLength: 12)
             if case .clip = entry {
-                Button("删除", role: .destructive) { onDelete() }
-                Button("复制") { onCopy() }
-                Button("粘贴") { onConfirm() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                IconToolButton(symbol: "trash", help: "删除这条历史", tint: .red) {
+                    onDelete()
+                }
+                PillButton(title: "复制", symbol: "doc.on.doc") {
+                    onCopy()
+                }
+                PillButton(title: "粘贴", symbol: "arrow.down.doc",
+                           kind: .primary, shortcut: .return) {
+                    onConfirm()
+                }
             } else {
-                Button("删除", role: .destructive) { onDelete() }
+                IconToolButton(symbol: "trash", help: "删除", tint: .red) {
+                    onDelete()
+                }
                 if let def = entry.definition, def.isDestructive {
-                    Button(isPendingConfirmation ? "再次确认" : "执行") { onConfirm() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .disabled(isExecuting)
+                    PillButton(title: isPendingConfirmation ? "再次确认" : "执行",
+                               kind: .primary, tint: .red, isEnabled: !isExecuting) {
+                        onConfirm()
+                    }
                 } else {
-                    Button("执行") { onConfirm() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isExecuting)
+                    PillButton(title: "执行", kind: .primary, isEnabled: !isExecuting) {
+                        onConfirm()
+                    }
                 }
             }
         }
@@ -280,7 +292,6 @@ private struct ClipPreviewContent: View {
     let onCreateText: (String) -> Void
     let onPolish: () -> Void
     let onSplitLinks: () -> Void
-    let onCopy: () -> Void
 
     @State private var showTranslate = false
     @State private var editedImage: NSImage?
@@ -312,38 +323,33 @@ private struct ClipPreviewContent: View {
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(.vertical, 4)
                 }
-                if item.kind == .text, linkExtraction.hasLinks {
-                    linkChips(linkExtraction)
-                }
-                if item.kind == .text || item.kind == .richText {
-                    HStack(spacing: 8) {
-                        Spacer()
-                        if item.kind == .text, linkExtraction.hasLinks {
-                            Button(linkExtraction.urls.count > 1 ? "拆为链接卡片" : "提取链接") {
-                                onSplitLinks()
+                HStack(spacing: 8) {
+                    if item.kind == .text, linkExtraction.hasLinks {
+                        linkChips(linkExtraction)
+                    }
+                    Spacer(minLength: 8)
+                    if item.kind == .text || item.kind == .richText {
+                        ToolStrip {
+                            IconToolButton(symbol: "character.bubble", help: "翻译") {
+                                showTranslate = true
                             }
-                            .controlSize(.small)
-                        }
-                        Button {
-                            showTranslate = true
-                        } label: {
-                            Label("翻译", systemImage: "character.bubble")
-                        }
-                        .controlSize(.small)
-                        Button {
-                            onPolish()
-                        } label: {
-                            Label("AI 优化", systemImage: "wand.and.stars")
-                        }
-                        .controlSize(.small)
-                        if item.kind == .text {
-                            Button {
-                                draftText = item.body
-                                isEditingText = true
-                            } label: {
-                                Label("编辑", systemImage: "pencil")
+                            IconToolButton(symbol: "wand.and.stars", help: "AI 优化") {
+                                onPolish()
                             }
-                            .controlSize(.small)
+                            if item.kind == .text {
+                                IconToolButton(symbol: "pencil", help: "编辑") {
+                                    draftText = item.body
+                                    isEditingText = true
+                                }
+                            }
+                            if item.kind == .text, linkExtraction.hasLinks {
+                                IconToolButton(
+                                    symbol: "link.badge.plus",
+                                    help: linkExtraction.urls.count > 1 ? "拆为链接卡片" : "提取链接"
+                                ) {
+                                    onSplitLinks()
+                                }
+                            }
                         }
                     }
                 }
@@ -371,7 +377,7 @@ private struct ClipPreviewContent: View {
             if isEditingText {
                 textEditor
             } else {
-                LinkPreviewBody(item: item, onCopy: onCopy) {
+                LinkPreviewBody(item: item) {
                     draftText = item.body
                     isEditingText = true
                 }
@@ -419,11 +425,13 @@ private struct ClipPreviewContent: View {
                     NSWorkspace.shared.open(url)
                 } label: {
                     Text(url.host ?? url.absoluteString)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(Color.accentColor.opacity(0.10)))
+                        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.12), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
                 .help(url.absoluteString)
@@ -433,7 +441,6 @@ private struct ClipPreviewContent: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
         }
     }
 

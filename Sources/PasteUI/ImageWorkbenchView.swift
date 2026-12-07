@@ -43,11 +43,16 @@ struct ImageWorkbenchView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if mode == .crop {
-                bar {
-                    Text("拖拽选框裁剪").font(.system(size: 11)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ToolStrip {
+                        Text("拖拽选框裁剪")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                    }
                     Spacer()
-                    Button("取消") { mode = .browse }
-                    Button("应用裁剪") { applyCrop() }.buttonStyle(.borderedProminent)
+                    PillButton(title: "取消") { mode = .browse }
+                    PillButton(title: "应用裁剪", kind: .primary) { applyCrop() }
                 }
             } else if mode == .annotate {
                 annotationBar
@@ -292,65 +297,53 @@ struct ImageWorkbenchView: View {
 
     // MARK: - 工具栏
 
-    private func bar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 8) { content() }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
-    }
-
     private var mainBar: some View {
-        bar {
-            icon("rotate.left", "向左旋转") { rotate(false) }
-            icon("rotate.right", "向右旋转") { rotate(true) }
-            icon("arrow.left.and.right", "水平翻转") { flip() }
-            Divider().frame(height: 14)
-            icon("crop", "裁剪") { mode = .crop; showOCR = false }
-            icon("pencil.tip.crop.circle", "标注") { mode = .annotate; showOCR = false }
-            icon("arrow.up.left.and.arrow.down.right", "调整大小") { openResize() }
-            icon("text.viewfinder", "提取文字") { runOCR() }
+        HStack(spacing: 10) {
+            // 变换一组、编辑一组：两组之间留出间隔，避免七个图标糊成一排
+            ToolStrip {
+                icon("rotate.left", "向左旋转") { rotate(false) }
+                icon("rotate.right", "向右旋转") { rotate(true) }
+                icon("arrow.left.and.right.righttriangle.left.righttriangle.right", "水平翻转") { flip() }
+            }
+            ToolStrip {
+                icon("crop", "裁剪") { mode = .crop; showOCR = false }
+                icon("pencil.tip.crop.circle", "标注") { mode = .annotate; showOCR = false }
+                icon("arrow.up.left.and.arrow.down.right", "调整大小") { openResize() }
+                icon("text.viewfinder", "提取文字") { runOCR() }
+            }
             if dirty {
-                Divider().frame(height: 14)
-                Button("还原") { restore() }.controlSize(.small)
-                Button("保存") { save() }.controlSize(.small).buttonStyle(.borderedProminent)
+                PillButton(title: "还原", symbol: "arrow.uturn.backward") { restore() }
+                PillButton(title: "保存", symbol: "square.and.arrow.down", kind: .primary) { save() }
             }
         }
     }
 
     private var annotationBar: some View {
-        bar {
-            icon("pencil", "画笔", active: annotationKind == .pen) { annotationKind = .pen }
-            icon("arrow.up.right", "箭头", active: annotationKind == .arrow) { annotationKind = .arrow }
-            icon("rectangle", "矩形", active: annotationKind == .rect) { annotationKind = .rect }
-            Divider().frame(height: 14)
-            ForEach([Color.red, .yellow, .blue], id: \.self) { color in
-                Circle()
-                    .fill(color)
-                    .frame(width: 14, height: 14)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(annotationColor == color ? 0.8 : 0.15), lineWidth: 2))
-                    .onTapGesture { annotationColor = color }
+        HStack(spacing: 8) {
+            ToolStrip {
+                icon("pencil", "画笔", active: annotationKind == .pen) { annotationKind = .pen }
+                icon("arrow.up.right", "箭头", active: annotationKind == .arrow) { annotationKind = .arrow }
+                icon("rectangle", "矩形", active: annotationKind == .rect) { annotationKind = .rect }
+                Divider().frame(height: 14).padding(.horizontal, 3)
+                ForEach([Color.red, .yellow, .blue], id: \.self) { color in
+                    Circle()
+                        .fill(color)
+                        .frame(width: 14, height: 14)
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(annotationColor == color ? 0.8 : 0.15), lineWidth: 2))
+                        .onTapGesture { annotationColor = color }
+                }
+                Divider().frame(height: 14).padding(.horizontal, 3)
+                icon("arrow.uturn.backward", "撤销") {
+                    if !annotations.isEmpty { annotations.removeLast(); dirty = true }
+                }
             }
-            Divider().frame(height: 14)
-            icon("arrow.uturn.backward", "撤销") {
-                if !annotations.isEmpty { annotations.removeLast(); dirty = true }
-            }
-            Button("完成") { mode = .browse }.controlSize(.small)
+            PillButton(title: "完成", kind: .primary) { mode = .browse }
         }
     }
 
     private func icon(_ symbol: String, _ help: String, active: Bool = false,
                       action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
-                .frame(width: 22, height: 20)
-                .background(active ? Color.accentColor.opacity(0.18) : .clear,
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        IconToolButton(symbol: symbol, help: help, active: active, action: action)
     }
 
     // MARK: - 调整大小
@@ -377,8 +370,8 @@ struct ImageWorkbenchView: View {
             Toggle("保持比例", isOn: $keepAspect)
             HStack {
                 Spacer()
-                Button("取消") { showResize = false }
-                Button("应用") { applyResize() }.buttonStyle(.borderedProminent)
+                PillButton(title: "取消") { showResize = false }
+                PillButton(title: "应用", kind: .primary) { applyResize() }
             }
         }
         .padding(14)

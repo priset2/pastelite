@@ -494,17 +494,14 @@ public struct PanelView: View {
     }
 
     private var hints: some View {
-        HStack(spacing: 20) {
+        HStack(spacing: 18) {
             hint("←→", "选择")
-            hint("双击", "复制卡片")
+            hint("双击", "复制")
             hint("↵", "粘贴 / 执行")
             hint("空格", "预览")
             hint("⌘⌫", "删除")
-            hint("⌘1–9", "快速粘贴")
-            hint("⌘S", "加入粘贴栈")
-            hint("⇧⌘1–9", "归类")
-            hint("⌥⌘A", "AI 对话")
         }
+        .opacity(0.82)
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
