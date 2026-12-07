@@ -137,9 +137,6 @@ public struct HomeView: View {
                 .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 4) {
                 Text("PasteLite").font(.system(size: 24, weight: .bold))
-                Text("一切皆卡片 · 复制即记录，搜索即达，粘贴即执行")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
             }
             Spacer()
             Button { viewModel.openStats?() } label: {
@@ -232,7 +229,7 @@ public struct HomeView: View {
                         .disabled(repository.items.isEmpty && repository.actionCards.isEmpty)
                 }
                 if viewModel.recentEntries.isEmpty {
-                    Text("还没有记录。复制任意内容，它就会出现在这里。")
+                    Text("暂无记录")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 6)
@@ -252,8 +249,6 @@ public struct HomeView: View {
     private var moduleSection: some View {
         SectionCard(title: "功能模块", symbol: "puzzlepiece.extension") {
             VStack(alignment: .leading, spacing: 12) {
-                Text("模块提供「动作卡片」：在面板里搜索名称即可找到，回车即执行。")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
                 ForEach(viewModel.moduleList, id: \.name) { module in
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "puzzlepiece.extension.fill")

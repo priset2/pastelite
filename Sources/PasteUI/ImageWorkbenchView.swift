@@ -45,7 +45,7 @@ struct ImageWorkbenchView: View {
             if mode == .crop {
                 HStack(spacing: 8) {
                     ToolStrip {
-                        Text("拖拽选框裁剪")
+                        Text("裁剪")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 8)
@@ -60,8 +60,7 @@ struct ImageWorkbenchView: View {
                 mainBar
             }
         }
-        .task(id: item.imageFileName) { load() }
-        .onChange(of: item.imageFileName) { _, _ in dirty = false }
+        .task(id: item.imageFileName) { resetForItem() }
         .popover(isPresented: $showResize, arrowEdge: .bottom) { resizeForm }
     }
 
@@ -69,7 +68,16 @@ struct ImageWorkbenchView: View {
 
     @ViewBuilder
     private var imageArea: some View {
-        if let image {
+        if let url = fileURL, image == nil, mode == .browse, !dirty,
+           FileManager.default.fileExists(atPath: url.path) {
+            // 浏览态直接交给系统 Quick Look，不把全分辨率图片读进进程
+            GeometryReader { geo in
+                let fitted = Self.fittedRect(displayPixelSize, in: geo.size)
+                QuickLookImageView(url: url)
+                    .frame(width: fitted.width, height: fitted.height)
+                    .position(x: fitted.midX, y: fitted.midY)
+            }
+        } else if let image {
             GeometryReader { geo in
                 let fitted = Self.fittedRect(image.size, in: geo.size)
                 ZStack {
@@ -98,6 +106,22 @@ struct ImageWorkbenchView: View {
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// 浏览态用元数据尺寸排版；编辑/保存时才读取全图。
+    private var displayPixelSize: CGSize {
+        if let image {
+            let rep = image.representations.max {
+                $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh
+            }
+            if let rep, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+                return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+            }
+        }
+        if let width = item.imageWidth, let height = item.imageHeight, width > 0, height > 0 {
+            return CGSize(width: width, height: height)
+        }
+        return CGSize(width: 1, height: 1)
     }
 
     private func imageView(_ image: NSImage, _ fitted: CGRect) -> some View {
@@ -213,6 +237,7 @@ struct ImageWorkbenchView: View {
     }
 
     private func applyCrop() {
+        ensureFullImage()
         guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         let rect = CGRect(x: crop.minX * CGFloat(cg.width),
                           y: crop.minY * CGFloat(cg.height),
@@ -306,8 +331,8 @@ struct ImageWorkbenchView: View {
                 icon("arrow.left.and.right.righttriangle.left.righttriangle.right", "水平翻转") { flip() }
             }
             ToolStrip {
-                icon("crop", "裁剪") { mode = .crop; showOCR = false }
-                icon("pencil.tip.crop.circle", "标注") { mode = .annotate; showOCR = false }
+                icon("crop", "裁剪") { beginEditing(.crop) }
+                icon("pencil.tip.crop.circle", "标注") { beginEditing(.annotate) }
                 icon("arrow.up.left.and.arrow.down.right", "调整大小") { openResize() }
                 icon("text.viewfinder", "提取文字") { runOCR() }
             }
@@ -341,6 +366,12 @@ struct ImageWorkbenchView: View {
         }
     }
 
+    private func beginEditing(_ target: Mode) {
+        ensureFullImage()
+        mode = target
+        showOCR = false
+    }
+
     private func icon(_ symbol: String, _ help: String, active: Bool = false,
                       action: @escaping () -> Void) -> some View {
         IconToolButton(symbol: symbol, help: help, active: active, action: action)
@@ -349,9 +380,10 @@ struct ImageWorkbenchView: View {
     // MARK: - 调整大小
 
     private func openResize() {
-        guard let image, let size = ImageEditing.pixelSize(image) else { return }
-        resizeWidth = "\(size.width)"
-        resizeHeight = "\(size.height)"
+        let size = displayPixelSize
+        guard size.width > 0, size.height > 0 else { return }
+        resizeWidth = "\(Int(size.width))"
+        resizeHeight = "\(Int(size.height))"
         keepAspect = true
         showResize = true
     }
@@ -379,20 +411,23 @@ struct ImageWorkbenchView: View {
     }
 
     private func syncHeight() {
-        guard keepAspect, let image, let size = ImageEditing.pixelSize(image),
-              let width = Int(resizeWidth), width > 0 else { return }
+        guard keepAspect, let width = Int(resizeWidth), width > 0 else { return }
+        let size = displayPixelSize
+        guard size.width > 0 else { return }
         let height = Int(Double(width) * Double(size.height) / Double(size.width))
         if resizeHeight != "\(height)" { resizeHeight = "\(height)" }
     }
 
     private func syncWidth() {
-        guard keepAspect, let image, let size = ImageEditing.pixelSize(image),
-              let height = Int(resizeHeight), height > 0 else { return }
+        guard keepAspect, let height = Int(resizeHeight), height > 0 else { return }
+        let size = displayPixelSize
+        guard size.height > 0 else { return }
         let width = Int(Double(height) * Double(size.width) / Double(size.height))
         if resizeWidth != "\(width)" { resizeWidth = "\(width)" }
     }
 
     private func applyResize() {
+        ensureFullImage()
         guard let image, let width = Int(resizeWidth), let height = Int(resizeHeight),
               width > 0, height > 0,
               let resized = ImageEditing.resized(image, width: width, height: height) else { return }
@@ -405,6 +440,7 @@ struct ImageWorkbenchView: View {
     // MARK: - OCR
 
     private func runOCR() {
+        ensureFullImage()
         guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         showOCR = true
         ocrRunning = true
@@ -464,6 +500,7 @@ struct ImageWorkbenchView: View {
     // MARK: - 变换与保存
 
     private func rotate(_ clockwise: Bool) {
+        ensureFullImage()
         guard let image, let next = ImageEditing.rotated(image, clockwise: clockwise) else { return }
         self.image = next
         annotations = []
@@ -471,6 +508,7 @@ struct ImageWorkbenchView: View {
     }
 
     private func flip() {
+        ensureFullImage()
         guard let image, let next = ImageEditing.flippedHorizontally(image) else { return }
         self.image = next
         annotations = []
@@ -478,14 +516,17 @@ struct ImageWorkbenchView: View {
     }
 
     private func restore() {
-        load()
         dirty = false
         annotations = []
+        draft = nil
         crop = CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
         mode = .browse
+        image = nil
+        if fileURL == nil { loadFullImage() }
     }
 
     private func save() {
+        ensureFullImage()
         guard let image else { return }
         let rendered = annotations.isEmpty ? image : Self.render(image, annotations: annotations)
         guard let final = rendered, let data = ImageEditing.pngData(final),
@@ -496,9 +537,25 @@ struct ImageWorkbenchView: View {
         dirty = false
     }
 
-    private func load() {
-        guard let name = item.imageFileName else { return }
-        image = ImageEditing.loadFullImage(at: ImageStore(directory: AppPaths.images).url(for: name))
+    private func resetForItem() {
+        dirty = false
+        annotations = []
+        draft = nil
+        mode = .browse
+        crop = CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
+        image = nil
+        if fileURL == nil { loadFullImage() }
+    }
+
+    /// 只有进入裁剪 / 标注 / 旋转 / 缩放 / OCR / 保存时才解析全图。
+    private func ensureFullImage() {
+        guard image == nil else { return }
+        loadFullImage()
+    }
+
+    private func loadFullImage() {
+        guard let url = fileURL else { return }
+        image = ImageEditing.loadFullImage(at: url)
     }
 
     private var fileURL: URL? {

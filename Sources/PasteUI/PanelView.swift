@@ -135,7 +135,6 @@ public struct PanelView: View {
             categoryBar
                 .padding(.horizontal, 32)
             cards
-            hints
         }
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -170,7 +169,7 @@ public struct PanelView: View {
             .overlay(Capsule().strokeBorder(Palette.stack.opacity(0.32), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .help("粘贴队列 ⇧⌘C：点击粘贴、拖动排序")
+        .help("粘贴队列")
         .contextMenu {
             Button("粘贴下一张") { viewModel.pasteNextFromStack() }
             Divider()
@@ -184,7 +183,7 @@ public struct PanelView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("搜索剪贴板，或输入「音量」等操作", text: $viewModel.query)
+            TextField("搜索", text: $viewModel.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 17))
                 .focused($searchFocused)
@@ -195,11 +194,6 @@ public struct PanelView: View {
                 .buttonStyle(.plain)
                 .transition(.scale.combined(with: .opacity))
             }
-            Text("ESC")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
         }
         .padding(.horizontal, 16)
         .frame(width: 420, height: 46)
@@ -450,69 +444,16 @@ public struct PanelView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(colors: [Color.accentColor.opacity(0.16), .clear],
-                                       center: .center, startRadius: 2, endRadius: 54)
-                    )
-                    .frame(width: 108, height: 108)
-                Image(systemName: emptySymbol)
-                    .font(.system(size: 34, weight: .ultraLight))
-                    .foregroundStyle(
-                        LinearGradient(colors: [Color.accentColor.opacity(0.85), Color.accentColor.opacity(0.45)],
-                                       startPoint: .top, endPoint: .bottom)
-                    )
-                    .symbolRenderingMode(.hierarchical)
-            }
-            Text(emptyTitle)
-                .font(.system(size: 16, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-            Text(emptyHint)
-                .font(.system(size: 12.5))
-                .foregroundStyle(.tertiary)
-        }
-        .frame(width: 640, height: 256)
-        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-    }
-
-    private var emptySymbol: String {
-        if !viewModel.query.isEmpty { return "magnifyingglass" }
-        return viewModel.filter == .stack ? "square.stack.3d.up" : "clipboard"
+        Text(emptyTitle)
+            .font(.system(size: 15, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .frame(width: 640, height: 220)
+            .transition(.opacity)
     }
 
     private var emptyTitle: String {
         if !viewModel.query.isEmpty { return "没有匹配的卡片" }
-        return viewModel.filter == .stack ? "粘贴栈是空的" : "还没有剪贴板记录"
-    }
-
-    private var emptyHint: String {
-        if !viewModel.query.isEmpty { return "换个关键词，或切换到「全部」" }
-        if viewModel.filter == .stack { return "选中卡片按 ⌘S 加入，⌘↩ 依次粘贴" }
-        return "复制任意内容后会出现在这里"
-    }
-
-    private var hints: some View {
-        HStack(spacing: 18) {
-            hint("←→", "选择")
-            hint("双击", "复制")
-            hint("↵", "粘贴 / 执行")
-            hint("空格", "预览")
-            hint("⌘⌫", "删除")
-        }
-        .opacity(0.82)
-    }
-
-    private func hint(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 5) {
-            Text(key)
-                .font(.system(size: 11, weight: .semibold))
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
-            Text(label).font(.system(size: 11))
-        }
-        .foregroundStyle(.secondary)
+        return viewModel.filter == .stack ? "队列是空的" : "暂无记录"
     }
 }
 

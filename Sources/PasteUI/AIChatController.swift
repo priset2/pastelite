@@ -108,7 +108,7 @@ public final class AIChatModule: ActionModule, @unchecked Sendable {
                 symbol: "sparkles",
                 category: "AI",
                 parameter: nil,
-                hint: "回车打开对话窗口"
+                hint: nil
             ),
             ActionDefinition(
                 id: "ai.processClipboard",

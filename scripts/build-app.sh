@@ -26,6 +26,10 @@ echo "▸ 组装 .app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
+# 去掉本地符号表：release 二进制约 7.4 MB → 2.8 MB，运行时功能不变
+if [ "$BUILD_CONFIG" = "release" ]; then
+  strip -x "$APP/Contents/MacOS/$APP_NAME" 2>/dev/null || true
+fi
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"

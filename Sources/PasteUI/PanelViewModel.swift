@@ -27,7 +27,9 @@ public final class PanelViewModel: ObservableObject {
     /// 分类（类似 Paste 的剪贴板/服务器/个人信息/提示词）
     @Published public private(set) var categories: [ClipCategory] = []
     /// 当前筛选：全部 / 按卡片类型 / 动作卡片 / 自建分类
-    @Published public var filter: PanelFilter = .all
+    @Published public var filter: PanelFilter = .all {
+        didSet { if filter != oldValue { invalidateFilteredEntries() } }
+    }
     @Published public var notice: String?
     @Published public private(set) var isExecuting = false
     /// 从粘贴栈弹出后等待结果；失败时用来还原队首
@@ -53,6 +55,21 @@ public final class PanelViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var noticeTask: Task<Void, Never>?
 
+    // 面板每次刷新会多次读取 filteredEntries；缓存一次，避免反复排序/过滤整段历史。
+    private struct FilterCacheKey: Equatable {
+        let query: String
+        let filter: PanelFilter
+        let revision: Int
+    }
+    private var filteredCache: [CardEntry]?
+    private var filteredCacheKey: FilterCacheKey?
+    private var dataRevision = 0
+
+    private func invalidateFilteredEntries() {
+        filteredCache = nil
+        filteredCacheKey = nil
+    }
+
     public init(repository: HistoryRepository, settings: AppSettings, registry: ModuleRegistry,
                 pasteService: PasteService, categoryStore: CategoryStore, stackStore: StackStore) {
         self.categoryStore = categoryStore
@@ -67,19 +84,31 @@ public final class PanelViewModel: ObservableObject {
         repository.objectWillChange
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.dataRevision &+= 1
+                self.invalidateFilteredEntries()
                 self.objectWillChange.send()
             }
             .store(in: &cancellables)
 
         // 粘贴栈：卡片被删除后同步清理栈里的幽灵条目
         stackStore.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in
+                self?.dataRevision &+= 1
+                self?.invalidateFilteredEntries()
+                self?.objectWillChange.send()
+            }
             .store(in: &cancellables)
 
         repository.$items
             .combineLatest(repository.$actionCards)
+            // @Published 在 willSet 发值，此时 repository.items 还是旧数组；
+            // 挪到下一轮主线程，确保读到变更后的完整仓库再更新选中项。
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] items, _ in
                 guard let self else { return }
+                // $items 是变更后的新值：先让筛选缓存失效，再重新计算选中项
+                self.dataRevision &+= 1
+                self.invalidateFilteredEntries()
                 self.stackStore.prune(keeping: Set(items.map(\.id)))
                 let entries = self.filteredEntries
                 if self.justOpened, !entries.isEmpty {
@@ -116,6 +145,10 @@ public final class PanelViewModel: ObservableObject {
     }
 
     public var filteredEntries: [CardEntry] {
+        let keyword = query.trimmingCharacters(in: .whitespaces)
+        let key = FilterCacheKey(query: keyword, filter: filter, revision: dataRevision)
+        if let filteredCache, filteredCacheKey == key { return filteredCache }
+
         var base = allEntries
         switch filter {
         case .all:
@@ -138,9 +171,15 @@ public final class PanelViewModel: ObservableObject {
                 return item.categoryList.contains(id)
             }
         }
-        let keyword = query.trimmingCharacters(in: .whitespaces)
-        guard !keyword.isEmpty else { return base }
-        return base.filter { $0.searchableText.localizedCaseInsensitiveContains(keyword) }
+        let result: [CardEntry]
+        if keyword.isEmpty {
+            result = base
+        } else {
+            result = base.filter { $0.searchableText.localizedCaseInsensitiveContains(keyword) }
+        }
+        filteredCache = result
+        filteredCacheKey = key
+        return result
     }
 
     public var selectedEntry: CardEntry? {
@@ -432,7 +471,7 @@ public final class PanelViewModel: ObservableObject {
     /// 粘贴栈：取出队首并粘贴，粘完即出栈；失败时由 PasteController 还原
     public func pasteNextFromStack() {
         guard let item = stackItems.first else {
-            showNotice("粘贴栈是空的，选中卡片按 ⌘S 加入")
+            showNotice("粘贴栈是空的")
             return
         }
         pendingStackRestoreID = item.id

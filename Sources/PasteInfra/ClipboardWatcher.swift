@@ -24,7 +24,8 @@ public final class ClipboardWatcher {
         guard timer == nil else { return }
         lastChangeCount = pasteboard.changeCount
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+            // Timer 已挂在主 RunLoop 上，直接执行，避免每 300ms 创建一个 Task
+            MainActor.assumeIsolated { self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer

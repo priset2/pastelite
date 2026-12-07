@@ -483,8 +483,6 @@ private struct ModulesTab: View {
                 }
             } header: {
                 Text("功能模块")
-            } footer: {
-                Text("模块提供「动作卡片」：搜索即可找到，回车即执行。后续的片段库、AppleScript、快捷指令等都以模块形式接入。")
             }
 
             Section("已注册的动作") {
@@ -648,7 +646,6 @@ private struct AboutTab: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Divider().frame(width: 160)
-            Text("⇧⌘V 呼出面板 · 复制即记录 · 搜索即达")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }

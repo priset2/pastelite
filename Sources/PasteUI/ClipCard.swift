@@ -346,9 +346,6 @@ struct ClipCard: View {
                         Text("需要授权")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(.secondary)
-                        Text("点开查看")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
                     case .toggle:
                         Text(parameter.text(state ?? parameter.defaultValue))
                             .font(.system(size: 24, weight: .semibold, design: .rounded))
@@ -372,9 +369,6 @@ struct ClipCard: View {
                         .foregroundStyle(accent)
                         .symbolRenderingMode(.hierarchical)
                         .breatheSymbol(isActive: hovering)
-                    Text("点击执行")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -392,13 +386,6 @@ struct ClipCard: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            if index < 9 {
-                Text("⌘\(index + 1)")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(Color.primary.opacity(0.07)))
-            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -502,7 +489,7 @@ struct ClipCard: View {
     private func loadThumbnail() async {
         guard let imageKey, case .clip(let item) = entry, item.kind == .image else { return }
         let fileName = imageKey
-        let maxPixel = Self.width * 2
+        let maxPixel = Self.width
         let image = await Task.detached(priority: .userInitiated) {
             ThumbnailProvider.shared.thumbnail(fileName: fileName, maxPixel: maxPixel)
         }.value

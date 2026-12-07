@@ -85,19 +85,14 @@ public enum CardEntry: Identifiable, Hashable {
     public var footer: String {
         switch self {
         case .clip(let item): return item.footer
-        case .actionTemplate(let def): return Self.footerText(for: def)
-        case .actionCard(let card, _):
-            return card.isPinned ? "已置顶 · 点击执行" : "点击执行"
+        case .actionTemplate(let def): return def.category
+        case .actionCard(let card, let def):
+            return card.isPinned ? "已置顶 · \(def.category)" : def.category
         }
     }
 
     public static func footerText(for def: ActionDefinition) -> String {
-        guard let parameter = def.parameter else { return "点击执行" }
-        switch parameter.kind {
-        case .toggle: return "点击切换"
-        case .choice: return "点击选择"
-        case .number: return "点击调整后执行"
-        }
+        def.category
     }
 
     /// 搜索文本

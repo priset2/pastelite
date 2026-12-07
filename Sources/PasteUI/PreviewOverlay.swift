@@ -175,10 +175,6 @@ private struct ActionPreviewContent: View {
                 case .toggle: toggleBody(parameter)
                 case .choice: choiceBody(parameter)
                 }
-            } else {
-                Text("点击「执行」立即应用")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
             }
 
             if needsStateRead {
@@ -189,13 +185,10 @@ private struct ActionPreviewContent: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(.bordered)
-                Text("首次读取会向系统申请一次权限")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
             }
 
             if let hint = definition.hint {
-                Label(hint, systemImage: "info.circle")
+                Text(hint)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }

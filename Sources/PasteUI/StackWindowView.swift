@@ -148,9 +148,6 @@ public struct StackWindowView: View {
             Text("队列是空的")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            Text("在面板里按 ⌘S 把卡片加入队列")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 78)
@@ -160,13 +157,6 @@ public struct StackWindowView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Text(viewModel.reordering
-                 ? "↑↓ 或拖动调整顺序 · 点 ✓ 完成"
-                 : "点击粘贴 · 拖动调整顺序")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
             Spacer(minLength: 0)
             if !viewModel.rows.isEmpty {
                 Button("清空") { confirmingClear = true }

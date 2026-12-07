@@ -63,7 +63,11 @@ final class SourceIconProvider {
     }
 
     func fileIcon(for path: String) -> NSImage {
-        NSWorkspace.shared.icon(forFile: path)
+        let key = "file:\(path)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        let image = NSWorkspace.shared.icon(forFile: path)
+        cache.setObject(image, forKey: key)
+        return image
     }
 }
 
@@ -72,7 +76,10 @@ final class ThumbnailProvider: @unchecked Sendable {
     static let shared = ThumbnailProvider()
     private let cache = NSCache<NSString, NSImage>()
 
-    init() { cache.countLimit = 300 }
+    init() {
+        cache.countLimit = 160
+        cache.totalCostLimit = 32 * 1024 * 1024
+    }
 
     func thumbnail(fileName: String, maxPixel: CGFloat = 400) -> NSImage? {
         let key = "\(fileName)@\(Int(maxPixel))" as NSString
@@ -87,7 +94,7 @@ final class ThumbnailProvider: @unchecked Sendable {
         ]
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width / 2, height: cgImage.height / 2))
-        cache.setObject(image, forKey: key)
+        cache.setObject(image, forKey: key, cost: cgImage.width * cgImage.height * 4)
         return image
     }
 }

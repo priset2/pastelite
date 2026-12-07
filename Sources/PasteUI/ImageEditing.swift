@@ -4,8 +4,8 @@ import AppKit
 enum ImageEditing {
     /// 读原图（编辑用全分辨率，不用缩略图）
     static func loadFullImage(at url: URL) -> NSImage? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return NSImage(data: data)
+        // 交给 NSImage 自己映射文件，省掉一份完整的 Data 拷贝
+        NSImage(contentsOf: url)
     }
 
     static func rotated(_ image: NSImage, clockwise: Bool) -> NSImage? {

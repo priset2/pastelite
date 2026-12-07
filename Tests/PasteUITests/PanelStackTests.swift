@@ -68,6 +68,23 @@ import Testing
         #expect(viewModel.pendingStackRestoreID == nil)
     }
 
+    @Test("列表缓存会随仓库与筛选条件失效") func filteredEntriesCacheInvalidates() {
+        let (viewModel, _) = makeViewModel()
+        let a = ClipItem(kind: .text, text: "alpha")
+        let b = ClipItem(kind: .text, text: "beta")
+        viewModel.repository.add(a)
+        #expect(viewModel.filteredEntries.count == 1)
+        #expect(viewModel.filteredEntries.map(\.id) == ["clip:\(a.id.uuidString)"])
+
+        viewModel.repository.add(b)
+        #expect(Set(viewModel.filteredEntries.map(\.id)) == Set(["clip:\(a.id.uuidString)", "clip:\(b.id.uuidString)"]))
+
+        viewModel.query = "beta"
+        #expect(viewModel.filteredEntries.map(\.id) == ["clip:\(b.id.uuidString)"])
+        viewModel.query = ""
+        #expect(viewModel.filteredEntries.count == 2)
+    }
+
     @Test("删除卡片会同时移出粘贴栈") func deleteRemovesFromStack() {
         let (viewModel, _) = makeViewModel()
         let a = ClipItem(kind: .text, text: "A")

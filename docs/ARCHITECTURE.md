@@ -35,7 +35,7 @@ PasteLite/
 │   │   ├── CardEntry.swift       # ★ 统一卡片模型：clip / actionTemplate / actionCard
 │   │   ├── PanelController.swift #   NSPanel 贴底弹出、键盘监听、失焦隐藏
 │   │   ├── PanelViewModel.swift  #   搜索 / 选择 / ⌘1-9 / 预览 / 动作执行
-│   │   ├── PanelView.swift       #   搜索栏 + 横向卡片流 + 底部快捷键提示（GlassEffectContainer）
+│   │   ├── PanelView.swift       #   搜索栏 + 横向卡片流（GlassEffectContainer）
 │   │   ├── ClipCard.swift        #   卡片：类型色头部、来源图标、正文、页脚 ⌘N、按压回弹
 │   │   ├── PreviewOverlay.swift  #   预览层（动作卡含参数滑块与执行）
 │   │   ├── SettingsView.swift    #   设置：通用 / 快捷键 / 隐私 / 模块 / 关于
@@ -238,7 +238,7 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - 方向键只在卡片将要离开安全区时才 `scrollTo(.center)`，且用 `Motion.quick`；连续按方向键时不会整条横移。
 
 **卡片上的鼠标语义（Linux 式）**
-- 单击只选中，不粘贴；双击复制到剪贴板，面板不关、底部提示「已复制」。
+- 单击只选中，不粘贴；双击复制到剪贴板，面板不关、面板内轻提示「已复制」。
 - 动作卡片没有正文可复制，双击按「执行」处理。
 - 鼠标粘贴走悬停时出现的「粘贴」胶囊（或右键、回车、⌘1–9）；这样双击才有机会被识别，不需要为单击加延迟。
 - 语义集中在 `CardEntry.clickIntent(doubleClick:)`，视图只负责分发，方便以后加「单击粘贴」开关。
