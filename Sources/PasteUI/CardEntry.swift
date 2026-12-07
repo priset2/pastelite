@@ -72,6 +72,42 @@ public enum CardEntry: Identifiable, Hashable {
         }
     }
 
+    /// 界面上展示的正文：Secret 卡片默认遮罩。
+    /// 列表、队列、首页一律用它——`body` 是明文，只在真正要写出内容时才取。
+    public var displayBody: String {
+        switch self {
+        case .clip(let item): return item.displayBody
+        case .actionTemplate(let def): return def.parameter.map { $0.text($0.defaultValue) } ?? ""
+        case .actionCard(let card, let def): return def.parameter.map { $0.text(card.instance.actionValue) } ?? ""
+        }
+    }
+
+    /// 能否以文件形式粘贴：图片、有文字的文本 / 富文本
+    public var canPasteAsFile: Bool {
+        guard case .clip(let item) = self else { return false }
+        switch item.kind {
+        case .image:
+            return item.imageFileName != nil
+        case .text, .richText:
+            return !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default:
+            return false
+        }
+    }
+
+    /// 二维码里要放的内容：链接放地址，其余放纯文本；没有可放的内容时为 nil
+    public var qrCodeText: String? {
+        guard case .clip(let item) = self else { return nil }
+        let text: String?
+        switch item.kind {
+        case .link: text = item.urlString ?? item.text
+        case .text, .richText: text = item.text
+        default: text = nil
+        }
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
     /// 正文（带实时状态，用于面板卡片）
     public func body(state: ActionValue?) -> String {
         guard let def = definition else { return body }
@@ -89,10 +125,6 @@ public enum CardEntry: Identifiable, Hashable {
         case .actionCard(let card, let def):
             return card.isPinned ? "已置顶 · \(def.category)" : def.category
         }
-    }
-
-    public static func footerText(for def: ActionDefinition) -> String {
-        def.category
     }
 
     /// 搜索文本
@@ -115,9 +147,15 @@ public enum CardClickIntent: Equatable, Sendable {
 }
 
 extension CardEntry {
-    /// 内容卡片双击复制；动作卡片没有可复制的正文，双击按「执行」处理
-    public func clickIntent(doubleClick: Bool) -> CardClickIntent {
-        guard doubleClick else { return .select }
-        return isAction ? .activate : .copy
+    /// 内容卡片双击复制；动作卡片没有可复制的正文，双击按「执行」处理。
+    ///
+    /// - Parameters:
+    ///   - singleClickPastes: 设置里开了「单击直接粘贴」。内容卡片单击即粘贴；
+    ///     ⌘ / ⇧ 点选仍走多选，动作卡片仍是「单击选中、双击执行」。
+    ///   - extending: 这次点击按着 ⌘ 或 ⇧
+    public func clickIntent(doubleClick: Bool, singleClickPastes: Bool = false, extending: Bool = false) -> CardClickIntent {
+        if doubleClick { return isAction ? .activate : .copy }
+        if singleClickPastes, !isAction, !extending { return .activate }
+        return .select
     }
 }

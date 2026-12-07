@@ -129,6 +129,21 @@ import Testing
         #expect(stack.entries.map(\.clipID) == [id(1), id(2), id(3)])
     }
 
+    @Test("卡片被同内容的新卡片取代后，队列位置和加入时间不变") func relink() {
+        var stack = PasteStack()
+        stack.push(id(1))
+        stack.push(id(2), at: Date(timeIntervalSince1970: 1_700_000_000))
+        stack.push(id(3))
+        stack.relink(from: id(2), to: id(9))
+        #expect(stack.entries.map(\.clipID) == [id(1), id(9), id(3)])
+        #expect(stack.position(of: id(9)) == 2)
+        #expect(stack.entries[1].addedAt == Date(timeIntervalSince1970: 1_700_000_000))
+        // 不在栈里的、或新旧相同的 id：什么都不做
+        stack.relink(from: id(2), to: id(8))
+        stack.relink(from: id(9), to: id(9))
+        #expect(stack.entries.map(\.clipID) == [id(1), id(9), id(3)])
+    }
+
     @Test("JSON 往返保留顺序与时间") func codable() throws {
         var stack = PasteStack()
         let date = Date(timeIntervalSince1970: 1_700_000_000)

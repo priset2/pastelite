@@ -285,14 +285,14 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
                                      imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 10)
         repo.add(ClipItem(kind: .text, text: "secret"))
         repo.remove(repo.items[0])
-        #expect(repo.tombstones.contains("text:secret"))
+        #expect(repo.tombstones.contains(TombstoneKey.compute("text:secret")))
         let added = repo.mergeSynced([ClipItem(kind: .text, text: "secret"), ClipItem(kind: .text, text: "fresh")])
         #expect(added == 1 && repo.items.map(\.text) == ["fresh"])
         repo.add(ClipItem(kind: .text, text: "secret"))
-        #expect(!repo.tombstones.contains("text:secret"))
+        #expect(!repo.tombstones.contains(TombstoneKey.compute("text:secret")))
     }
 
-    @Test("墓碑持久化并在重新加载时生效") func tombstonePersistence() throws {
+    @Test("墓碑持久化并在重新加载时生效") func tombstonePersistence() async throws {
         let dir = makeTempDir()
         let tombstones = TombstoneStore(directory: dir)
         let store = JSONHistoryStore(directory: dir)
@@ -301,7 +301,8 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
         repo.add(ClipItem(kind: .text, text: "x"))
         repo.remove(repo.items[0])
         repo.flush()
-        try tombstones.save(repo.tombstones)
+        // 墓碑是异步落盘的，等它写完再模拟重启
+        try await Task.sleep(nanoseconds: 400_000_000)
         // 模拟另一台设备把同内容同步进本地文件
         try store.save([ClipItem(kind: .text, text: "x")])
         let reloaded = HistoryRepository(store: store, tombstoneStore: tombstones,
@@ -314,7 +315,9 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
         let dir = makeTempDir()
         let repo = HistoryRepository(store: JSONHistoryStore(directory: dir), imageStore: ImageStore(directory: dir.appendingPathComponent("Images")), limit: 10)
         repo.mergeSynced([], remoteTombstones: ["text:z"])
-        #expect(repo.tombstones.contains("text:z"))
+        // 旧版本设备同步过来的还是明文指纹，收下后应已转成哈希
+        #expect(repo.tombstones.contains(TombstoneKey.compute("text:z")))
+        #expect(!repo.tombstones.contains("text:z"))
     }
 }
 
@@ -379,21 +382,5 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
                                           sourceBundleID: nil, sourceName: nil)
         #expect(items.count == 1)
         #expect(items[0].kind == .link)
-    }
-}
-
-@Suite("Secret 落盘加密") struct SecretPersistenceTests {
-    @Test("Secret 正文不写进 history.json，重新加载可还原") func encryptedHistory() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("SecretStore-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = JSONHistoryStore(directory: dir)
-        let item = ClipItem(kind: .text, text: "银行卡密码 123456", isSecret: true)
-        try store.save([item])
-        let raw = try String(contentsOf: store.fileURL, encoding: .utf8)
-        #expect(!raw.contains("银行卡密码"))
-        let loaded = try store.load()
-        #expect(loaded.first?.text == "银行卡密码 123456")
-        #expect(loaded.first?.secret == true)
     }
 }

@@ -32,6 +32,10 @@ struct ClipCard: View {
     var markedCount: Int = 0
     var onMergeCopy: (() -> Void)? = nil
     var onAddMarkedToStack: (() -> Void)? = nil
+    var onDeleteMarked: (() -> Void)? = nil
+    var onPasteAsFile: (() -> Void)? = nil
+    /// 设置里开了「单击直接粘贴」
+    var singleClickPastes: Bool = false
 
     @State private var hovering = false
     @State private var thumbnail: NSImage?
@@ -53,7 +57,7 @@ struct ClipCard: View {
     var body: some View {
         card
             .contentShape(shape)
-            // Linux 式：单击只选中，双击才复制；动作卡片双击执行
+            // 默认 Linux 式：单击只选中，双击才复制；动作卡片双击执行。设置里可以改成单击直接粘贴
             .onTapGesture(count: 2) { handleClick(doubleClick: true) }
             .onTapGesture { handleClick(doubleClick: false) }
             .accessibilityAddTraits(.isButton)
@@ -72,15 +76,25 @@ struct ClipCard: View {
                 Button("以纯文本粘贴") { onPastePlain() }
                 if let onPasteTransform {
                     Menu("转换并粘贴") {
-                        ForEach(TextTransform.allCases) { transform in
+                        ForEach(Array(TextTransform.grouped.enumerated()), id: \.element) { offset, transform in
+                            // 同一组的变换排在一起，组与组之间加分隔线
+                            if offset > 0, transform.group != TextTransform.grouped[offset - 1].group {
+                                Divider()
+                            }
                             Button(transform.title) { onPasteTransform(transform) }
                         }
                     }
+                }
+                if entry.canPasteAsFile, let onPasteAsFile {
+                    Button("粘贴为文件") { onPasteAsFile() }
                 }
                 Button("复制") { onCopy() }
                 if markedCount > 1, let onMergeCopy, let onAddMarkedToStack {
                     Button("合并复制 \(markedCount) 张") { onMergeCopy() }
                     Button("全部加入粘贴队列") { onAddMarkedToStack() }
+                }
+                if markedCount > 1, let onDeleteMarked {
+                    Button("删除已选 \(markedCount) 张", role: .destructive) { onDeleteMarked() }
                 }
                 if case .clip(let item) = entry, item.kind == .text || item.kind == .richText,
                    let onToggleSnippet {
@@ -453,7 +467,8 @@ struct ClipCard: View {
     // MARK: - 点击
 
     private func handleClick(doubleClick: Bool) {
-        switch entry.clickIntent(doubleClick: doubleClick) {
+        let extending = NSEvent.modifierFlags.contains(.command) || NSEvent.modifierFlags.contains(.shift)
+        switch entry.clickIntent(doubleClick: doubleClick, singleClickPastes: singleClickPastes, extending: extending) {
         case .select: onSelect(NSEvent.modifierFlags.contains(.command) || NSEvent.modifierFlags.contains(.shift))
         case .copy: onCopy()
         case .activate: onActivate()
@@ -508,7 +523,7 @@ struct ClipCard: View {
         return nil
     }
 
-    /// 相册角贴：四个小三角，把图片“卡”进相纸
+    /// 缩略图的缓存键：图片文件名。换了文件才重新加载缩略图
     private var imageKey: String? {
         if case .clip(let item) = entry, item.kind == .image { return item.imageFileName }
         return nil

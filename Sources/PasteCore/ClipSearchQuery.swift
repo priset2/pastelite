@@ -77,7 +77,7 @@ public struct ClipSearchQuery: Equatable, Sendable {
         }
         if let before, item.createdAt >= before { return false }
         if let after, item.createdAt < after { return false }
-        if !text.isEmpty, !item.searchableText.localizedCaseInsensitiveContains(text) { return false }
+        if !text.isEmpty, !Self.matchesTerms(text, in: item.searchableText) { return false }
         return true
     }
 
@@ -85,7 +85,22 @@ public struct ClipSearchQuery: Equatable, Sendable {
     public func matchesAction(searchableText: String) -> Bool {
         if hasClipConstraint { return false }
         guard !text.isEmpty else { return true }
-        return searchableText.localizedCaseInsensitiveContains(text)
+        return Self.matchesTerms(text, in: searchableText)
+    }
+
+    /// 自由文本按空白拆词，每个词都要命中（「发票 2026」能搜到「2026年发票」）；引号里的词组算一个词
+    static func matchesTerms(_ text: String, in haystack: String) -> Bool {
+        let lowered = haystack.lowercased()
+        return terms(in: text).allSatisfy { lowered.contains($0) }
+    }
+
+    static func terms(in text: String) -> [String] {
+        tokenize(text).map { token in
+            var token = token
+            while token.hasPrefix("\"") || token.hasPrefix("“") { token.removeFirst() }
+            while token.hasSuffix("\"") || token.hasSuffix("”") { token.removeLast() }
+            return token.lowercased()
+        }.filter { !$0.isEmpty }
     }
 
     // MARK: - 解析辅助

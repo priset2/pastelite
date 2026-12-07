@@ -41,7 +41,7 @@ public final class MCPServer: @unchecked Sendable {
                     "resources": ["subscribe": false, "listChanged": false]
                 ],
                 "serverInfo": ["name": Self.serverName, "version": version],
-                "instructions": "PasteLite 的剪贴板与系统动作。查列表用 paste_list，读内容用 paste_get，写剪贴板用 paste_create/paste_copy，粘贴到前台应用用 paste_paste，执行系统动作（音量、深色模式等）用 action_run。"
+                "instructions": "PasteLite 的剪贴板与系统动作。查列表用 paste_list，读内容用 paste_get，写剪贴板用 paste_create/paste_copy，粘贴到前台应用用 paste_paste，执行系统动作（音量、深色模式等）用 action_run，暂停 / 恢复剪贴板记录用 recording_set。标记为 Secret 的卡片不会出现在任何接口里。"
             ])
         case "ping":
             return resultResponse(id: id, result: [:])
@@ -93,8 +93,20 @@ public final class MCPServer: @unchecked Sendable {
         tool("categories_list", "列出卡片分类。"),
         tool("category_create", "新建一个分类。",
              properties: ["name": ["type": "string"]], required: ["name"]),
-        tool("stats", "读取使用统计（累计/今日/近 7 天、类型分布、来源、排行）。")
+        tool("stats", "读取使用统计（累计/今日/近 7 天、类型分布、来源、排行）。"),
+        tool("recording_get", "查询剪贴板记录是否处于暂停状态。"),
+        tool("recording_set", "暂停或恢复剪贴板记录。暂停期间复制的内容不会进入历史；重启应用后总是恢复记录。",
+             properties: ["paused": ["type": "boolean", "description": "true 暂停，false 恢复"]],
+             required: ["paused"])
     ]
+
+    /// 查询参数的值里允许原样出现的字符（RFC 3986 未保留字符）。
+    /// 不能用 `.urlQueryAllowed`：它不转义 `&`、`=`、`+`，搜索词里带一个 `&` 就会把参数拆坏
+    static let queryValueAllowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    static func queryValue(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? ""
+    }
 
     private static func tool(_ name: String, _ description: String,
                              properties: [String: Any] = [:], required: [String] = []) -> [String: Any] {
@@ -148,10 +160,10 @@ public final class MCPServer: @unchecked Sendable {
             var query: [String] = []
             if let limit = arguments["limit"] as? Int { query.append("limit=\(max(1, min(limit, 200)))") }
             if let kind = arguments["kind"] as? String, !kind.isEmpty {
-                query.append("kind=\(kind.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? kind)")
+                query.append("kind=\(Self.queryValue(kind))")
             }
             if let q = arguments["q"] as? String, !q.isEmpty {
-                query.append("q=\(q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)")
+                query.append("q=\(Self.queryValue(q))")
             }
             return try fetch("GET", "/v1/clips" + (query.isEmpty ? "" : "?" + query.joined(separator: "&")))
         case "paste_get":
@@ -179,6 +191,13 @@ public final class MCPServer: @unchecked Sendable {
             return try fetch("POST", "/v1/categories", body: ["name": try string("name")])
         case "stats":
             return try fetch("GET", "/v1/stats")
+        case "recording_get":
+            return try fetch("GET", "/v1/recording")
+        case "recording_set":
+            guard let paused = arguments["paused"] as? Bool else {
+                throw ToolFailure(message: "缺少参数 paused（true 暂停 / false 恢复）")
+            }
+            return try fetch("POST", "/v1/recording", body: ["paused": paused])
         default:
             throw ToolFailure(message: "未知工具：\(tool)")
         }

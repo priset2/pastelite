@@ -28,6 +28,8 @@ public final class ICloudSyncService: ObservableObject {
 
     /// 同步图片的大小上限
     public nonisolated static let maxSyncImageBytes = 2_000_000
+    /// 同步 PDF 的大小上限
+    public nonisolated static let maxSyncPDFBytes = 5_000_000
     /// 每台设备最多同步的条数
     public nonisolated static let maxSyncItems = 1000
 
@@ -46,6 +48,8 @@ public final class ICloudSyncService: ObservableObject {
     private var timer: Timer?
     private var pendingSync: DispatchWorkItem?
     private var isSyncing = false
+    /// 上一次成功写出的快照内容（不含 updatedAt），用来判断这次要不要重写
+    private var lastSyncedContent: Data?
     private var cancellables = Set<AnyCancellable>()
     private let defaults: UserDefaults
 
@@ -134,7 +138,7 @@ public final class ICloudSyncService: ObservableObject {
             try FileManager.default.createDirectory(at: root.appendingPathComponent("Images"), withIntermediateDirectories: true)
 
             // 1. 读取其它设备的快照（后台）
-            let remote = try await Task.detached(priority: .utility) { () -> RemoteState in
+            let remote = await Task.detached(priority: .utility) { () -> RemoteState in
                 var items: [ClipItem] = []
                 var tombstones: Set<String> = []
                 var devices = 0
@@ -151,9 +155,9 @@ public final class ICloudSyncService: ObservableObject {
                 return RemoteState(items: items, tombstones: tombstones, devices: devices)
             }.value
 
-            // 2. 把远端图片拉到本地附件目录
-            for item in remote.items where item.kind == .image {
-                guard let name = item.imageFileName else { continue }
+            // 2. 把远端附件（图片、PDF）拉到本地附件目录
+            for item in remote.items {
+                guard let name = item.kind == .pdf ? item.pdfFileName : item.imageFileName else { continue }
                 let source = root.appendingPathComponent("Images/\(name)")
                 let target = imageStore.url(for: name)
                 if FileManager.default.fileExists(atPath: source.path), !FileManager.default.fileExists(atPath: target.path) {
@@ -164,30 +168,46 @@ public final class ICloudSyncService: ObservableObject {
             // 3. 合并（主线程）
             repository.mergeSynced(remote.items, remoteTombstones: remote.tombstones)
 
-            // 4. 写出自己的快照 + 导出小图片（后台）
-            var toExport = repository.items.filter { $0.kind.isSyncable && !$0.secret }.prefix(Self.maxSyncItems)
-            let tombstones = repository.tombstones
-            try await Task.detached(priority: .utility) {
-                for index in toExport.indices where toExport[index].kind == .image {
-                    guard let name = toExport[index].imageFileName, let digest = toExport[index].contentDigest else { continue }
-                    let source = imageStore.url(for: name)
-                    let syncedName = digest + ".png"
-                    let target = root.appendingPathComponent("Images/\(syncedName)")
-                    if !FileManager.default.fileExists(atPath: target.path),
-                       let attributes = try? FileManager.default.attributesOfItem(atPath: source.path),
-                       (attributes[.size] as? Int ?? .max) <= Self.maxSyncImageBytes {
-                        try? FileManager.default.copyItem(at: source, to: target)
+            // 4. 写出自己的快照 + 导出小附件（后台）
+            let candidates = Array(repository.items.filter { $0.kind.isSyncable && !$0.secret }.prefix(Self.maxSyncItems))
+            let tombstones = repository.tombstones.sorted()
+            let deviceName = self.deviceName
+            let previousContent = lastSyncedContent
+            let written = try await Task.detached(priority: .utility) { () -> Data? in
+                var exported: [ClipItem] = []
+                for var item in candidates {
+                    guard let attachment = Self.attachment(of: item) else {
+                        // 文本、链接、富文本、颜色：没有附件
+                        exported.append(item)
+                        continue
                     }
-                    toExport[index].imageFileName = syncedName
+                    let source = imageStore.url(for: attachment.name)
+                    // 太大或已经丢失的附件不进 iCloud：宁可不同步这张卡片，也不要让别的设备收到打不开的空壳
+                    let attributes = try? FileManager.default.attributesOfItem(atPath: source.path)
+                    guard let digest = item.contentDigest,
+                          let size = (attributes?[.size] as? NSNumber)?.intValue,
+                          size <= attachment.limit else { continue }
+                    let syncedName = digest + "." + attachment.ext
+                    let target = root.appendingPathComponent("Images/\(syncedName)")
+                    if !FileManager.default.fileExists(atPath: target.path) {
+                        try FileManager.default.copyItem(at: source, to: target)
+                    }
+                    if item.kind == .image { item.imageFileName = syncedName } else { item.pdfFileName = syncedName }
+                    exported.append(item)
                 }
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
                 encoder.outputFormatting = [.sortedKeys]
-                let snapshot = SyncSnapshot(deviceID: deviceID, deviceName: self.deviceName, updatedAt: Date(),
-                                            items: Array(toExport), tombstones: Array(tombstones))
+                // 先比对内容：没变就不重写快照（updatedAt 每次都不同，不能拿整个文件来比）
+                let content = try encoder.encode(SyncContent(deviceName: deviceName, items: exported, tombstones: tombstones))
+                guard content != previousContent else { return nil }
+                let snapshot = SyncSnapshot(deviceID: deviceID, deviceName: deviceName, updatedAt: Date(),
+                                            items: exported, tombstones: tombstones)
                 let data = try encoder.encode(snapshot)
                 try data.write(to: root.appendingPathComponent("devices/\(deviceID).json"), options: .atomic)
+                return content
             }.value
+            lastSyncedContent = written ?? previousContent
 
             // 5. 收件箱
             let imported = importInbox()
@@ -207,6 +227,28 @@ public final class ICloudSyncService: ObservableObject {
         var items: [ClipItem]
         var tombstones: Set<String>
         var devices: Int
+    }
+
+    /// 快照里会变的内容（不含每次都不同的 updatedAt），只用于「有没有变化」的比对
+    private struct SyncContent: Codable {
+        var deviceName: String
+        var items: [ClipItem]
+        var tombstones: [String]
+    }
+
+    /// 可同步的附件：图片或 PDF。两类都放在 iCloud 的 Images/ 下，按内容摘要命名
+    private struct Attachment {
+        let name: String
+        let ext: String
+        let limit: Int
+    }
+
+    nonisolated private static func attachment(of item: ClipItem) -> Attachment? {
+        switch item.kind {
+        case .image: return item.imageFileName.map { Attachment(name: $0, ext: "png", limit: maxSyncImageBytes) }
+        case .pdf: return item.pdfFileName.map { Attachment(name: $0, ext: "pdf", limit: maxSyncPDFBytes) }
+        default: return nil
+        }
     }
 
     // MARK: - 收件箱

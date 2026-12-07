@@ -9,31 +9,72 @@ import PasteInfra
 @MainActor
 public final class HomeViewModel: ObservableObject {
     @Published public var accessibilityGranted = AccessibilityPermission.isGranted
+    /// 首页用的轻量统计（14 天窗口）。历史变化后重新计算，平时直接读缓存——
+    /// 以前是每次重绘都算一遍，还要从磁盘读一次 categories.json
+    @Published public private(set) var stats: UsageStats
+    /// 剪贴板记录是否处于暂停状态
+    @Published public private(set) var isRecordingPaused = false
     private var activationObserver: NSObjectProtocol?
     private var cancellables = Set<AnyCancellable>()
+    private var categoryNames: [String: String] = [:]
+    private let actionTitles: [String: String]
 
     public let settings: AppSettings
     public let repository: HistoryRepository
     public let registry: ModuleRegistry
     public let sync: ICloudSyncService?
+    private let categoryStore: CategoryStore?
+    private let watcher: ClipboardWatcher?
 
     public var openPanel: (() -> Void)?
     public var openSettings: (() -> Void)?
     public var openStats: (() -> Void)?
 
     public init(settings: AppSettings, repository: HistoryRepository, registry: ModuleRegistry,
-                sync: ICloudSyncService? = nil) {
+                sync: ICloudSyncService? = nil, categoryStore: CategoryStore? = nil,
+                watcher: ClipboardWatcher? = nil) {
         self.settings = settings
         self.repository = repository
         self.registry = registry
         self.sync = sync
+        self.categoryStore = categoryStore
+        self.watcher = watcher
+        actionTitles = Dictionary(uniqueKeysWithValues: registry.definitions.map { ($0.id, $0.title) })
+        categoryNames = Dictionary(uniqueKeysWithValues: (categoryStore?.load() ?? []).map { ($0.id, $0.name) })
+        stats = UsageStats.compute(items: repository.items, actionCards: repository.actionCards,
+                                   categoryNames: categoryNames, actionTitles: actionTitles, dayWindow: 14)
         repository.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        // $items 在 willSet 发值，但发出来的已经是新数组；挪到下一轮主线程再读仓库更稳妥
+        repository.$items
+            .combineLatest(repository.$actionCards)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] items, cards in
+                guard let self else { return }
+                let next = UsageStats.compute(items: items, actionCards: cards,
+                                              categoryNames: self.categoryNames,
+                                              actionTitles: self.actionTitles, dayWindow: 14)
+                if next != self.stats { self.stats = next }
+            }
+            .store(in: &cancellables)
+        if let watcher {
+            isRecordingPaused = watcher.isPaused
+            watcher.$isPaused
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] paused in
+                    if paused != self?.isRecordingPaused { self?.isRecordingPaused = paused }
+                }
+                .store(in: &cancellables)
+        }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refreshAccessibility() }
+            Task { @MainActor in
+                self?.refreshAccessibility()
+                // 板块可能在面板里改过：主窗口只在应用活跃时可见，切回来时重读一次就够
+                self?.reloadCategories()
+            }
         }
     }
 
@@ -43,21 +84,6 @@ public final class HomeViewModel: ObservableObject {
     }
 
     /// 最近的几张卡片（用于概览）
-    /// 首页用的轻量统计（14 天窗口）
-    public var stats: UsageStats {
-        let categories = Dictionary(uniqueKeysWithValues: categoryStoreNames.map { ($0.id, $0.name) })
-        let titles = Dictionary(uniqueKeysWithValues: registry.definitions.map { ($0.id, $0.title) })
-        return UsageStats.compute(items: repository.items,
-                                  actionCards: repository.actionCards,
-                                  categoryNames: categories,
-                                  actionTitles: titles,
-                                  dayWindow: 14)
-    }
-
-    private var categoryStoreNames: [ClipCategory] {
-        (try? JSONFileStore<ClipCategory>(fileURL: AppPaths.applicationSupport.appendingPathComponent("categories.json")).load()) ?? []
-    }
-
     public var recentEntries: [CardEntry] {
         repository.items.prefix(6).map { CardEntry.clip($0) }
     }
@@ -66,6 +92,17 @@ public final class HomeViewModel: ObservableObject {
         registry.modules.values
             .map { (name: $0.displayName, definitions: $0.definitions) }
             .sorted { $0.name < $1.name }
+    }
+
+    public var canToggleRecording: Bool { watcher != nil }
+
+    /// 暂停 / 恢复剪贴板记录。暂停只到退出应用为止，重启后恢复记录
+    public func setRecording(paused: Bool) {
+        watcher?.isPaused = paused
+    }
+
+    private func reloadCategories() {
+        categoryNames = Dictionary(uniqueKeysWithValues: (categoryStore?.load() ?? []).map { ($0.id, $0.name) })
     }
 
     public func refreshAccessibility() {
@@ -150,6 +187,9 @@ public struct HomeView: View {
                            okText: "辅助功能已授权", badText: "辅助功能未授权")
                 statusChip(ok: settings.launchAtLogin,
                            okText: "开机自动启动", badText: "未设为开机启动")
+                if viewModel.isRecordingPaused {
+                    statusChip(ok: false, okText: "正在记录", badText: "已暂停记录")
+                }
             }
         }
         .padding(.horizontal, 22)
@@ -176,12 +216,20 @@ public struct HomeView: View {
                 Text("呼出快捷键").foregroundStyle(.secondary)
                 KeyCap(viewModel.settings.hotkey.displayString)
                 Spacer()
+                Toggle("记录剪贴板", isOn: Binding(
+                    get: { !viewModel.isRecordingPaused },
+                    set: { viewModel.setRecording(paused: !$0) }
+                ))
+                .disabled(!viewModel.canToggleRecording)
+                .help(viewModel.isRecordingPaused ? "已暂停：新复制的内容不会进入历史" : "新复制的内容会进入历史")
                 Button { viewModel.openSettings?() } label: { Text("更改") }
                 Button { viewModel.openPanel?() } label: {
                     Label("打开面板", systemImage: "keyboard")
                 }
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut("v", modifiers: [.command, .shift])
+                // 跟随用户设置的呼出快捷键；按键不是单个字符时退回默认的 ⇧⌘V
+                .keyboardShortcut(viewModel.settings.hotkey.swiftUIShortcut
+                                  ?? KeyboardShortcut("v", modifiers: [.command, .shift]))
             }
         }
     }
@@ -337,66 +385,7 @@ private struct SyncChip: View {
     }
 }
 
-private struct SyncSection: View {
-    @ObservedObject var sync: ICloudSyncService
-    @ObservedObject private var settings: AppSettings
-    let openSettings: () -> Void
-
-    init(sync: ICloudSyncService, openSettings: @escaping () -> Void) {
-        self.sync = sync
-        self.openSettings = openSettings
-        self.settings = sync.settings
-    }
-
-    private var titleText: String {
-        guard sync.isEnabled else { return sync.isAvailable ? "iCloud 同步已关闭" : "iCloud 云盘不可用" }
-        let prefix = sync.status == .syncing ? "同步中" : "同步已开启"
-        return prefix + "：" + sync.status.label
-    }
-
-    var body: some View {
-        SectionCard(title: "iCloud 同步与跨设备", symbol: "icloud") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    Image(systemName: sync.isEnabled ? "icloud.fill" : "icloud.slash")
-                        .font(.system(size: 20))
-                        .foregroundStyle(sync.isEnabled ? Color.accentColor : .secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(titleText)
-                            .font(.system(size: 14, weight: .medium))
-                        Text("上次同步 \(sync.lastSync.map { RelativeTime.string(from: $0, now: Date()) } ?? "尚未同步") · 其它设备 \(max(sync.deviceCount - 1, 0)) 台 · 收件箱已导入 \(sync.inboxImported) 条")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("立即同步") { sync.syncNow() }.disabled(!sync.isEnabled)
-                    Button("设置") { openSettings() }
-                }
-                HStack(spacing: 18) {
-                    StatView(number: sync.repository.items.filter { $0.kind.isSyncable }.count, label: "可同步卡片")
-                    StatView(number: sync.repository.items.filter { !$0.kind.isSyncable }.count, label: "仅本机（文件）")
-                    Spacer()
-                }
-                Text("iPhone → Mac：在「快捷指令」里把文本「存储文件」到 iCloud 云盘 PasteLite/inbox，一分钟后自动出现在历史中。通用剪贴板内容在 Mac 粘贴一次后自动记录。")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
 // MARK: - 组件
-
-private struct StatView: View {
-    let number: Int
-    let label: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(number)").font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
-                .contentTransition(.numericText())
-            Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
-        }
-    }
-}
 
 private struct SectionCard<Content: View>: View {
     let title: String
@@ -448,7 +437,8 @@ private struct RecentRow: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 44, alignment: .leading)
-            Text(entry.body.replacingOccurrences(of: "\n", with: " "))
+            // Secret 卡片在这里显示的是遮罩，不是明文
+            Text(entry.displayBody.replacingOccurrences(of: "\n", with: " "))
                 .font(.system(size: 13))
                 .lineLimit(1)
                 .truncationMode(.tail)

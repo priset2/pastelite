@@ -1,13 +1,15 @@
 import AppKit
+import Combine
 import PasteCore
 
 /// 轮询系统剪贴板变化（无需辅助功能权限，开销极低）。
 @MainActor
-public final class ClipboardWatcher {
+public final class ClipboardWatcher: ObservableObject {
     /// 读取到新内容时回调（payload, 来源应用 bundleID, 来源应用名）
     public var onCapture: ((ClipPayload, String?, String?) -> Void)?
-    /// 设为 true 时暂停记录（如设置窗口打开时可选）
-    public var isPaused = false
+    /// 暂停记录：暂停期间复制的内容不进入历史，剪贴板变化照常被消费掉，恢复后也不会补录。
+    /// 不持久化——重启后总是恢复记录，免得用户忘了自己曾经暂停过。
+    @Published public var isPaused = false
 
     private let pasteboard = NSPasteboard.general
     private var lastChangeCount: Int

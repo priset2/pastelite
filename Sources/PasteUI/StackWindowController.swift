@@ -20,6 +20,8 @@ public final class StackWindowController: NSObject {
 
     private var hasPositioned = false
     private var lastTarget: NSRunningApplication?
+    /// Secret 卡片粘贴前的身份验证；默认走 Touch ID / 登录密码
+    public var secretGate: SecretAuthenticator = SecretGate.system
     private var activationObserver: NSObjectProtocol?
     private var mouseMonitor: Any?
 
@@ -161,12 +163,19 @@ public final class StackWindowController: NSObject {
 
     // MARK: - 粘贴
 
-    /// 依次粘贴队列里的全部卡片，每张之间留出系统处理的间隔
+    /// 依次粘贴队列里的全部卡片，每张之间留出系统处理的间隔。
+    /// 队列里有 Secret 时先验证一次（而不是每张都弹），验证期间队列变了就不再继续
     private func pasteAll() {
         guard !viewModel.rows.isEmpty else { return }
         Task { [weak self] in
             guard let self else { return }
-            for row in viewModel.rows {
+            let snapshot = self.viewModel.rows
+            if snapshot.contains(where: { $0.item.secret }) {
+                guard await self.secretGate("验证后粘贴队列里的 Secret 卡片") else { return }
+            }
+            for row in snapshot {
+                // 用户在验证窗口弹出期间可能已经删掉或调整了队列：只粘贴仍在队列里的
+                guard self.viewModel.rows.contains(where: { $0.id == row.id }) else { continue }
                 let target = lastTarget ?? NSWorkspace.shared.frontmostApplication
                 guard let index = viewModel.take(row.id) else { continue }
                 let prepared = RuleEngine.preparePaste(
@@ -189,6 +198,16 @@ public final class StackWindowController: NSObject {
     }
 
     private func paste(_ row: StackRow) {
+        // 以前这条路径不经过验证：队列里的 Secret 卡片点一下就粘出去了
+        guard !row.item.secret else {
+            Task { [weak self] in
+                guard let self else { return }
+                guard await self.secretGate("验证后粘贴 Secret 卡片"),
+                      self.viewModel.rows.contains(where: { $0.id == row.id }) else { return }
+                self.paste(row)
+            }
+            return
+        }
         let target = lastTarget ?? NSWorkspace.shared.frontmostApplication
         guard let index = viewModel.take(row.id) else { return }
 

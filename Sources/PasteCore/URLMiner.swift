@@ -63,10 +63,6 @@ public enum URLMiner {
         return LinkExtraction(urls: urls, residual: cleaned)
     }
 
-    public static func links(in text: String) -> [URL] {
-        extract(from: text).urls
-    }
-
     public static func isLinkList(_ text: String) -> Bool {
         extract(from: text).isLinkList
     }

@@ -346,6 +346,25 @@ public protocol ActionModule: AnyObject, Sendable {
 /// 可选能力：读取系统当前状态，显示在卡片上（OnlySwitch 那样的实时开/关）。
 public protocol ActionStateProviding: AnyObject {
     func currentValue(for definition: ActionDefinition) async -> ActionValue?
+    /// 批量读取。必须声明成协议要求（哪怕有默认实现）：只写在 extension 里的方法，
+    /// 通过协议类型调用时不会动态派发，模块里的合并实现就永远执行不到
+    func currentValues(for definitions: [ActionDefinition]) async -> [String: ActionValue]
+}
+
+public extension ActionStateProviding {
+    /// 默认各动作并发读取。几个动作可以共用一次系统调用的模块（如音量与静音）可以覆盖它
+    func currentValues(for definitions: [ActionDefinition]) async -> [String: ActionValue] {
+        await withTaskGroup(of: (String, ActionValue?).self) { group in
+            for definition in definitions {
+                group.addTask { (definition.id, await self.currentValue(for: definition)) }
+            }
+            var values: [String: ActionValue] = [:]
+            for await (id, value) in group {
+                if let value { values[id] = value }
+            }
+            return values
+        }
+    }
 }
 
 /// 模块注册表。启动时注册完毕后只读，线程安全。
@@ -390,9 +409,38 @@ public final class ModuleRegistry: @unchecked Sendable {
 
     /// 读取动作的当前系统状态（未实现则返回 nil）
     public func currentValue(for definition: ActionDefinition) async -> ActionValue? {
+        guard let provider = stateProvider(of: definition) else { return nil }
+        return await provider.currentValue(for: definition)
+    }
+
+    /// 读取一批动作的当前系统状态：不同模块并发，同一个模块内的动作交给模块自己安排
+    /// （有的模块几个动作只需要一次系统调用）。
+    public func currentValues(for definitions: [ActionDefinition]) async -> [String: ActionValue] {
+        var order: [ObjectIdentifier] = []
+        var batches: [ObjectIdentifier: (provider: ActionStateProviding, definitions: [ActionDefinition])] = [:]
+        for definition in definitions {
+            guard let provider = stateProvider(of: definition) else { continue }
+            let id = ObjectIdentifier(provider)
+            if batches[id] == nil {
+                order.append(id)
+                batches[id] = (provider, [])
+            }
+            batches[id]?.definitions.append(definition)
+        }
+        return await withTaskGroup(of: [String: ActionValue].self) { group in
+            for id in order {
+                let batch = batches[id]!
+                group.addTask { await batch.provider.currentValues(for: batch.definitions) }
+            }
+            var merged: [String: ActionValue] = [:]
+            for await values in group { merged.merge(values) { _, new in new } }
+            return merged
+        }
+    }
+
+    private func stateProvider(of definition: ActionDefinition) -> ActionStateProviding? {
         for module in modules.values where module.definitions.contains(where: { $0.id == definition.id }) {
-            guard let provider = module as? ActionStateProviding else { return nil }
-            return await provider.currentValue(for: definition)
+            return module as? ActionStateProviding
         }
         return nil
     }

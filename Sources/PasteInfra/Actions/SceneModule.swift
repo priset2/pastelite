@@ -41,13 +41,16 @@ public final class SceneModule: ActionModule, @unchecked Sendable {
 
     public func execute(_ instance: ActionInstance) throws {
         guard let registry else { throw ActionError.unknown(instance.definitionID) }
+        // 「保持唤醒」的选项只有 15 / 30 / 60 / 120 / forever / off。
+        // 场景卡用 forever：会议、演示期间一直保持唤醒，结束后把「保持唤醒」切到「关闭」即可。
+        let keepAwake = ActionInstance(definitionID: "system.keepAwake", actionValue: .choice("forever"))
         let steps: [ActionInstance]
         switch instance.definitionID {
         case "scene.meeting":
             steps = [
                 ActionInstance(definitionID: "system.micMute", actionValue: .toggle(true)),
                 ActionInstance(definitionID: "system.volume", actionValue: .number(35)),
-                ActionInstance(definitionID: "system.keepAwake", actionValue: .choice("on")),
+                keepAwake,
             ]
         case "scene.focus":
             steps = [
@@ -58,7 +61,7 @@ public final class SceneModule: ActionModule, @unchecked Sendable {
         case "scene.present":
             steps = [
                 ActionInstance(definitionID: "system.mute", actionValue: .toggle(true)),
-                ActionInstance(definitionID: "system.keepAwake", actionValue: .choice("on")),
+                keepAwake,
                 ActionInstance(definitionID: "system.desktopIcons", actionValue: .toggle(false)),
             ]
         default:

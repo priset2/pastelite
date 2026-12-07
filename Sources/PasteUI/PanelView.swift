@@ -63,30 +63,10 @@ public struct PanelView: View {
             }
 
             if let entry = viewModel.previewEntry {
-                PreviewOverlay(
-                    entry: entry,
-                    value: $viewModel.previewValue,
-                    isExecuting: viewModel.isExecuting,
-                    isPendingConfirmation: viewModel.pendingDestructiveID == entry.definition?.id,
-                    onClose: { viewModel.closePreview() },
-                    onConfirm: { viewModel.confirmPreview() },
-                    onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
-                    onDelete: { viewModel.delete(entry) },
-                    onSaveText: { text in
-                        if case .clip(let item) = entry { viewModel.saveText(item, text: text) }
-                    },
-                    onSaveImage: { data, width, height in
-                        if case .clip(let item) = entry { viewModel.saveImage(item, pngData: data, width: width, height: height) }
-                    },
-                    onCreateText: { text in viewModel.createTextCard(text) },
-                    onPolish: { if case .clip(let item) = entry { viewModel.askAI(.polish, item: item) } },
-                    onSplitLinks: { if case .clip(let item) = entry { viewModel.splitLinks(item) } },
-                    needsStateRead: viewModel.previewNeedsStateRead,
-                    onRequestState: { viewModel.readConsentState() }
-                )
-                .transition(.scale(scale: 0.92).combined(with: .opacity))
-                .zIndex(1)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                previewLayer(entry)
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+                    .zIndex(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             if let notice = viewModel.notice {
@@ -141,6 +121,34 @@ public struct PanelView: View {
         }
     }
 
+    /// 预览层。参数很多，单独拆出来，免得 body 太长拖慢类型检查
+    private func previewLayer(_ entry: CardEntry) -> some View {
+        PreviewOverlay(
+            entry: entry,
+            value: $viewModel.previewValue,
+            isExecuting: viewModel.isExecuting,
+            isPendingConfirmation: viewModel.pendingDestructiveID == entry.definition?.id,
+            onClose: { viewModel.closePreview() },
+            onConfirm: { viewModel.confirmPreview() },
+            onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
+            onDelete: { viewModel.delete(entry) },
+            onSaveText: { text in
+                if case .clip(let item) = entry { viewModel.saveText(item, text: text) }
+            },
+            onSaveImage: { data, width, height in
+                if case .clip(let item) = entry { viewModel.saveImage(item, pngData: data, width: width, height: height) }
+            },
+            onCreateText: { text in viewModel.createTextCard(text) },
+            onPolish: { if case .clip(let item) = entry { viewModel.askAI(.polish, item: item) } },
+            onSplitLinks: { if case .clip(let item) = entry { viewModel.splitLinks(item) } },
+            needsStateRead: viewModel.previewNeedsStateRead,
+            onRequestState: { viewModel.readConsentState() },
+            onPasteAsFile: {
+                if case .clip(let item) = entry { viewModel.pasteAsFile(item) }
+            }
+        )
+    }
+
     private var content: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
@@ -159,6 +167,14 @@ public struct PanelView: View {
             if viewModel.stackCount > 0 {
                 stackPill
                     .padding(.trailing, 30)
+                    .padding(.top, 2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if viewModel.isRecordingPaused {
+                recordingPausedPill
+                    .padding(.leading, 30)
                     .padding(.top, 2)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -192,6 +208,23 @@ public struct PanelView: View {
             Divider()
             Button("清空粘贴栈", role: .destructive) { viewModel.clearStack() }
         }
+    }
+
+    /// 暂停记录时的提示：这时候复制的东西不会进历史
+    private var recordingPausedPill: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 11, weight: .semibold))
+            Text("已暂停记录")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(.orange)
+        .padding(.horizontal, 12)
+        .frame(height: 46)
+        .liquidGlass(in: Capsule(), interactive: false,
+                     fallback: AnyShapeStyle(Color.orange.opacity(0.12)))
+        .overlay(Capsule().strokeBorder(Color.orange.opacity(0.32), lineWidth: 1))
+        .help("新复制的内容不会进入历史。在菜单栏图标或设置里恢复记录。")
     }
 
     // MARK: - 搜索栏
@@ -236,7 +269,7 @@ public struct PanelView: View {
             .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
         }
         .buttonStyle(.plain)
-        .help("AI 对话（⌥⌘A）")
+        .help("AI 对话（\(viewModel.settings.aiHotkey.displayString)）")
     }
 
     // MARK: - 卡片流
@@ -426,7 +459,12 @@ public struct PanelView: View {
                             },
                             markedCount: viewModel.markedIDs.count,
                             onMergeCopy: { viewModel.copyMerged() },
-                            onAddMarkedToStack: { viewModel.addMarkedToStack() }
+                            onAddMarkedToStack: { viewModel.addMarkedToStack() },
+                            onDeleteMarked: { viewModel.deleteMarked() },
+                            onPasteAsFile: {
+                                if case .clip(let item) = entry { viewModel.pasteAsFile(item) }
+                            },
+                            singleClickPastes: viewModel.settings.singleClickPastes
                         )
                         .id(entry.id)
                         .opacity(appeared ? 1 : 0)

@@ -20,6 +20,10 @@ struct PreviewOverlay: View {
     let onSplitLinks: () -> Void
     var needsStateRead: Bool = false
     var onRequestState: () -> Void = {}
+    /// 以文件形式粘贴（图片 → PNG，文本 → TXT）
+    var onPasteAsFile: (() -> Void)? = nil
+
+    @State private var showQRCode = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,6 +32,11 @@ struct PreviewOverlay: View {
             content
             Divider()
             actions
+        }
+        .sheet(isPresented: $showQRCode) {
+            if let text = entry.qrCodeText {
+                QRCodeSheet(text: text)
+            }
         }
         .padding(22)
         // 不再铺满整个面板：按内容限宽限高，像一张浮起来的卡片
@@ -59,7 +68,6 @@ struct PreviewOverlay: View {
         case .link: return 264
         case .richText: return 260
         case .file: return 240
-        default: return 210
         }
     }
 
@@ -130,6 +138,16 @@ struct PreviewOverlay: View {
             if case .clip = entry {
                 IconToolButton(symbol: "trash", help: "删除这条历史", tint: .red) {
                     onDelete()
+                }
+                if entry.qrCodeText != nil {
+                    IconToolButton(symbol: "qrcode", help: "生成二维码，手机扫码带走") {
+                        showQRCode = true
+                    }
+                }
+                if entry.canPasteAsFile, let onPasteAsFile {
+                    IconToolButton(symbol: "doc.badge.arrow.up", help: "粘贴为文件（图片 → PNG，文本 → TXT）") {
+                        onPasteAsFile()
+                    }
                 }
                 PillButton(title: "复制", symbol: "doc.on.doc") {
                     onCopy()

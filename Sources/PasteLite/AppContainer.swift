@@ -46,7 +46,8 @@ final class AppContainer {
         actionStore = JSONActionStore(directory: support)
         tombstoneStore = TombstoneStore(directory: support)
         repository = HistoryRepository(store: historyStore, actionStore: actionStore, tombstoneStore: tombstoneStore,
-                                       imageStore: imageStore, limit: settings.historyLimit)
+                                       imageStore: imageStore, limit: settings.historyLimit,
+                                       retentionDays: settings.retentionDays)
         pasteService = PasteService(imageStore: imageStore)
         watcher = ClipboardWatcher()
         hotkeyManager = HotkeyManager()
@@ -80,6 +81,18 @@ final class AppContainer {
             .removeDuplicates()
             .sink { [repository] limit in repository.setLimit(limit) }
             .store(in: &cancellables)
+        // 按天保留：改了设置立即生效，过期的卡片马上淘汰
+        settings.$retentionDays
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [repository] days in repository.setRetention(days: days) }
+            .store(in: &cancellables)
+
+        // 重新复制已有内容时，旧卡片会被同内容的新卡片取代（id 变了）。
+        // 粘贴队列只存 id，要把位置让给新卡片，否则队列里这一格会悄悄消失
+        repository.onReplace = { [stackStore] old, new in
+            stackStore.relink(from: old.id, to: new.id)
+        }
     }
 
     // MARK: - 统计
@@ -98,6 +111,11 @@ final class AppContainer {
                                  categoryStore: categoryStore, pasteService: pasteService)
         router.onCategoriesChanged = { [weak self] in
             Task { @MainActor in self?.panelViewModel.reloadCategories() }
+        }
+        // Agent 接口的记录开关：接到剪贴板监听器上
+        router.recording = { [watcher] paused in
+            if let paused { watcher.isPaused = paused }
+            return watcher.isPaused
         }
         return router
     }()
@@ -148,6 +166,7 @@ final class AppContainer {
         viewModel.onAskAI = { [weak self] template, content in
             self?.aiChatController.show(template: template, content: content)
         }
+        viewModel.followRecording(of: watcher)
         return viewModel
     }()
     private(set) lazy var panelController: PanelController = {
@@ -186,10 +205,17 @@ final class AppContainer {
         let viewModel = SettingsViewModel(
             settings: settings, repository: repository, registry: registry,
             sync: syncService, ai: aiChatViewModel,
-            ruleStore: ruleStore, categoryStore: categoryStore
+            ruleStore: ruleStore, categoryStore: categoryStore, pasteService: pasteService
         )
         viewModel.onAgentTokenRegenerated = { [weak self] in self?.restartAgentServer() }
         viewModel.onCategoriesChanged = { [weak self] in self?.panelViewModel.reloadCategories() }
+        // 设置里的「记录剪贴板」开关，以及别处（菜单栏、Agent、快捷指令）暂停时的状态同步
+        viewModel.onSetRecording = { [watcher] paused in watcher.isPaused = paused }
+        viewModel.recordingPaused = watcher.isPaused
+        watcher.$isPaused
+            .receive(on: DispatchQueue.main)
+            .sink { [weak viewModel] paused in viewModel?.recordingPaused = paused }
+            .store(in: &cancellables)
         return viewModel
     }()
 
@@ -198,7 +224,8 @@ final class AppContainer {
     // MARK: - 主界面
 
     private(set) lazy var homeViewModel: HomeViewModel = {
-        let vm = HomeViewModel(settings: settings, repository: repository, registry: registry, sync: syncService)
+        let vm = HomeViewModel(settings: settings, repository: repository, registry: registry, sync: syncService,
+                               categoryStore: categoryStore, watcher: watcher)
         vm.openPanel = { [weak self] in self?.panelController.toggle() }
         vm.openSettings = { [weak self] in self?.onOpenSettings?() }
         vm.openStats = { [weak self] in self?.statsWindow.show() }

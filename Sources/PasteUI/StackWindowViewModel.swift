@@ -16,16 +16,18 @@ public struct StackRow: Identifiable, Equatable {
         self.position = position
     }
 
-    /// 单行标题：优先正文第一行，没有就退回类型名
+    /// 单行标题：优先正文第一行，没有就退回类型名。Secret 卡片显示的是遮罩，不是明文
     public var title: String {
-        let first = item.body.split(separator: "\n").first.map(String.init) ?? ""
+        let first = item.displayBody.split(separator: "\n").first.map(String.init) ?? ""
         let trimmed = first.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? item.headline : trimmed
     }
 
-    /// 次要信息：类型 + 字数 / 尺寸，去掉和标题重复的部分
+    /// 次要信息：类型 + 字数 / 尺寸，去掉和标题重复的部分。
+    /// Secret 卡片只露类型——链接的域名、文件所在目录也是内容的一部分
     public var detail: String {
-        [item.headline, item.footer]
+        let parts = item.secret ? [item.headline] : [item.headline, item.footer]
+        return parts
             .filter { !$0.isEmpty && $0 != title }
             .joined(separator: " · ")
     }

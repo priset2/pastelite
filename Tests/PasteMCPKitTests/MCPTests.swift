@@ -75,6 +75,38 @@ private func rpc(_ method: String, id: Int = 1, params: [String: Any]? = nil) ->
         #expect(text?.contains("\"preview\"") == true)
     }
 
+    @Test("搜索词里的 & = # 空格 中文都会被正确转义，不会拆坏查询参数") func queryEncoding() {
+        let transport = FakeTransport()
+        let server = MCPServer(transport: transport)
+        _ = server.handle(line: rpc("tools/call", params: [
+            "name": "paste_list",
+            "arguments": ["q": "a&b=c d#e+中文", "kind": "text"]
+        ]))
+        let path = transport.calls.first?.path ?? ""
+        #expect(path == "/v1/clips?kind=text&q=a%26b%3Dc%20d%23e%2B%E4%B8%AD%E6%96%87")
+    }
+
+    @Test("recording_set / recording_get 对应记录开关接口") func recordingTools() {
+        let transport = FakeTransport()
+        transport.responder = { _ in Data(#"{"ok":true,"data":{"paused":true}}"#.utf8) }
+        let server = MCPServer(transport: transport)
+        _ = server.handle(line: rpc("tools/call", params: ["name": "recording_set", "arguments": ["paused": true]]))
+        #expect(transport.calls.last?.method == "POST")
+        #expect(transport.calls.last?.path == "/v1/recording")
+        #expect(transport.calls.last?.body == "{\"paused\":true}")
+
+        let response = parse(server.handle(line: rpc("tools/call", id: 2, params: ["name": "recording_get"])))
+        #expect(transport.calls.last?.method == "GET")
+        let text = ((response["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
+        #expect(text?.contains("\"paused\" : true") == true || text?.contains("\"paused\": true") == true)
+
+        // 缺少 paused 参数：返回可读错误，不发请求
+        let before = transport.calls.count
+        let missing = parse(server.handle(line: rpc("tools/call", id: 3, params: ["name": "recording_set", "arguments": [:]])))
+        #expect((missing["result"] as? [String: Any])?["isError"] as? Bool == true)
+        #expect(transport.calls.count == before)
+    }
+
     @Test("action_run 透传 value 与 confirm") func actionRun() {
         let transport = FakeTransport()
         transport.responder = { _ in Data(#"{"ok":true,"data":{"message":"已执行"}}"#.utf8) }

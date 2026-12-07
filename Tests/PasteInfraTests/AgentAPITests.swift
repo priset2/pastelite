@@ -98,6 +98,23 @@ private func request(_ method: String, _ path: String, query: [String: String] =
         #expect(repository.items.first?.text == "agent 写入")
     }
 
+    @Test("新建卡片：kind 只接受不依赖附件的类型，其余按内容识别") @MainActor func createClipKind() async {
+        let (router, repository, _) = makeRouter()
+        // 传 image / pdf / file 不会造出只有文字的「图片卡」，而是按内容识别
+        let weird = await router.handle(request("POST", "/v1/clips", body: #"{"text":"https://a.com","kind":"image","copy":false}"#))
+        #expect(weird.status == 200)
+        #expect(repository.items.first?.kind == .link)
+
+        // 颜色值里的 "# 会提前结束原始字符串，这里用转义写法
+        let forced = await router.handle(request("POST", "/v1/clips", body: "{\"text\":\"#FF8800\",\"kind\":\"color\",\"copy\":false}"))
+        #expect(forced.status == 200)
+        #expect(repository.items.first?.kind == .color)
+
+        let plain = await router.handle(request("POST", "/v1/clips", body: #"{"text":"只是文字","kind":"text","copy":false}"#))
+        #expect(plain.status == 200)
+        #expect(repository.items.first?.kind == .text)
+    }
+
     @Test("非法请求体返回 bad_request") @MainActor func badBody() async {
         let (router, _, _) = makeRouter()
         let response = await router.handle(request("POST", "/v1/clips", body: "not json"))

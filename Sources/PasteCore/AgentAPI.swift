@@ -15,10 +15,6 @@ public struct AgentEnvelope<Payload: Encodable>: Encodable {
     public static func success(_ payload: Payload) -> AgentEnvelope {
         AgentEnvelope(ok: true, data: payload, error: nil)
     }
-
-    public static func failure(_ body: AgentErrorBody) -> AgentEnvelope {
-        AgentEnvelope(ok: false, data: nil, error: body)
-    }
 }
 
 public struct AgentErrorBody: Encodable, Sendable {
@@ -157,12 +153,14 @@ public struct AgentCategory: Codable, Sendable {
 }
 
 public struct AgentHealth: Codable, Sendable {
-    public init(app: String, version: String, accessibility: Bool, clips: Int, actions: Int) {
+    public init(app: String, version: String, accessibility: Bool, clips: Int, actions: Int,
+                recordingPaused: Bool = false) {
         self.app = app
         self.version = version
         self.accessibility = accessibility
         self.clips = clips
         self.actions = actions
+        self.recordingPaused = recordingPaused
     }
 
     public var app: String
@@ -170,6 +168,18 @@ public struct AgentHealth: Codable, Sendable {
     public var accessibility: Bool
     public var clips: Int
     public var actions: Int
+    /// 剪贴板记录是否处于暂停状态
+    public var recordingPaused: Bool
+}
+
+/// 剪贴板记录开关
+public struct AgentRecording: Codable, Sendable {
+    public init(paused: Bool) {
+        self.paused = paused
+    }
+
+    /// true 表示暂停：复制的内容不会进入历史
+    public var paused: Bool
 }
 
 /// 一次性操作的返回体

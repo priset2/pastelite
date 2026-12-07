@@ -4,6 +4,9 @@ import PasteCore
 
 /// Agent 接口的路由层：只做「请求 → 业务动作 → JSON」，不关心网络实现。
 /// 全部在主线程执行：仓库、动作注册表、分类都是主线程隔离的。
+///
+/// Secret 卡片对 Agent 完全不可见：读不到、复制不了、粘贴不了。它们在面板里需要 Touch ID 才能使用，
+/// 而任何拿到 token 的本机进程都能调用这个接口，不能成为绕过验证的后门。
 @MainActor
 public final class AgentRouter {
     private let repository: HistoryRepository
@@ -14,6 +17,9 @@ public final class AgentRouter {
 
     /// 分类被 agent 改动后通知 UI 重新读取
     public var onCategoriesChanged: (() -> Void)?
+
+    /// 剪贴板记录开关，由 AppContainer 注入。传 nil 查询当前是否暂停；传 true / false 修改并返回新状态。
+    public var recording: ((Bool?) -> Bool)?
 
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -54,26 +60,32 @@ public final class AgentRouter {
             throw AgentFailure(code: .notFound, message: "未知路径：\(request.path)")
         }
         let resource = parts[1]
+        // 集合类分支都要求「后面没有别的路径段」。少了这个条件，/clips/{id}/copy、/actions/{id}
+        // 会先被「列出全部」接走：返回 200 和整个列表，调用方还以为复制、粘贴成功了。
         switch (request.method, resource) {
-        case ("GET", "health"):
+        case ("GET", "health") where parts.count == 2:
             return try ok(health())
         case ("GET", "clips") where parts.count == 3:
             return try ok(clip(id: parts[2]))
-        case ("GET", "clips"):
+        case ("GET", "clips") where parts.count == 2:
             return try ok(clips(matching: request.query))
-        case ("POST", "clips"):
+        case ("POST", "clips") where parts.count == 2:
             return try await createClip(request)
-        case ("GET", "actions"):
-            return try ok(actions(withState: request.query["state"] == "1"))
-        case ("POST", "actions"):
-            guard parts.count == 3 else { throw AgentFailure(code: .badRequest, message: "缺少动作 ID") }
+        case ("GET", "actions") where parts.count == 2:
+            // state=1 时附带系统当前状态；不带参数只列模板，不用等系统命令
+            return try ok(await actions(withState: request.query["state"] == "1"))
+        case ("POST", "actions") where parts.count == 3:
             return try await runAction(id: parts[2], request: request)
-        case ("GET", "stats"):
+        case ("GET", "stats") where parts.count == 2:
             return try ok(stats())
-        case ("GET", "categories"):
+        case ("GET", "categories") where parts.count == 2:
             return try ok(categories())
-        case ("POST", "categories"):
+        case ("POST", "categories") where parts.count == 2:
             return try createCategory(request)
+        case ("GET", "recording") where parts.count == 2:
+            return try ok(AgentRecording(paused: recording?(nil) ?? false))
+        case ("POST", "recording") where parts.count == 2:
+            return try setRecording(request)
         default:
             break
         }
@@ -123,14 +135,15 @@ public final class AgentRouter {
         AgentHealth(app: "PasteLite",
                     version: version,
                     accessibility: AXIsProcessTrusted(),
-                    clips: repository.items.count,
-                    actions: registry.definitions.count)
+                    clips: repository.items.filter { !$0.secret }.count,
+                    actions: registry.definitions.count,
+                    recordingPaused: recording?(nil) ?? false)
     }
 
     // MARK: - clips
 
     private func clips(matching query: [String: String]) -> [AgentClip] {
-        var items = repository.items
+        var items = repository.items.filter { !$0.secret }
         if let kind = query["kind"], let wanted = ClipKind(rawValue: kind) {
             items = items.filter { $0.kind == wanted }
         }
@@ -138,7 +151,9 @@ public final class AgentRouter {
             items = items.filter { $0.categoryList.contains(category) }
         }
         if let keyword = query["q"], !keyword.isEmpty {
-            items = items.filter { ($0.text ?? $0.urlString ?? "").localizedCaseInsensitiveContains(keyword) }
+            // 与面板搜索一致：多个词都要命中，OCR 文字也参与
+            let search = ClipSearchQuery.parse(keyword)
+            items = items.filter { search.matches($0) }
         }
         let limit = min(max(Int(query["limit"] ?? "") ?? 20, 1), 200)
         return items.prefix(limit).map(dto(for:))
@@ -148,12 +163,17 @@ public final class AgentRouter {
         try dto(for: item(id: id))
     }
 
+    /// 按 id 取卡片。Secret 卡片对 agent 不存在——和查无此 id 返回同样的 404，不暴露它是否在历史里。
     private func item(id: String) throws -> ClipItem {
-        guard let uuid = UUID(uuidString: id), let item = repository.items.first(where: { $0.id == uuid }) else {
+        guard let uuid = UUID(uuidString: id),
+              let item = repository.items.first(where: { $0.id == uuid }), !item.secret else {
             throw AgentFailure(code: .notFound, message: "没有 id 为 \(id) 的卡片")
         }
         return item
     }
+
+    /// 通过接口新建卡片时可以指定的类型
+    nonisolated static let creatableKinds: Set<ClipKind> = [.text, .link, .richText, .color]
 
     private func createClip(_ request: AgentRequest) async throws -> AgentHTTPResponse {
         struct Input: Decodable {
@@ -166,7 +186,10 @@ public final class AgentRouter {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AgentFailure(code: .badRequest, message: "text 不能为空")
         }
-        let kind = input.kind.flatMap(ClipKind.init(rawValue:)) ?? ClipKindClassifier.classify(text)
+        // 只接受不依赖附件的类型。以前传 image / pdf / file 也会被照单全收，结果是只有一段文字的「图片卡」
+        let kind = input.kind.flatMap(ClipKind.init(rawValue:))
+            .flatMap { Self.creatableKinds.contains($0) ? $0 : nil }
+            ?? ClipKindClassifier.classify(text)
         var item = ClipItem(id: UUID(), createdAt: Date(), kind: kind)
         switch kind {
         case .link:
@@ -178,11 +201,11 @@ public final class AgentRouter {
         default:
             item.text = text
         }
-        repository.add(item)
+        let stored = repository.add(item)
         if input.copy ?? true {
-            pasteService.write(item, plainText: true)
+            pasteService.write(stored, plainText: true)
         }
-        return try ok(dto(for: item))
+        return try ok(dto(for: stored))
     }
 
     private func copyClip(id: String) throws -> AgentAck {
@@ -233,8 +256,15 @@ public final class AgentRouter {
         return dto(for: definition, value: nil)
     }
 
-    private func actions(withState: Bool) -> [AgentAction] {
-        registry.definitions.map { dto(for: $0, value: nil) }
+    /// 列出动作模板。`withState` 为 true 时读取系统当前状态填进 `currentValue`；
+    /// 读取会触发系统授权弹窗的动作（如蓝牙）不读，避免 agent 一调接口就弹窗。
+    private func actions(withState: Bool) async -> [AgentAction] {
+        guard withState else {
+            return registry.definitions.map { dto(for: $0, value: nil) }
+        }
+        let readable = registry.definitions.filter { $0.parameter != nil && !$0.stateNeedsConsent }
+        let values = await registry.currentValues(for: readable)
+        return registry.definitions.map { dto(for: $0, value: values[$0.id]) }
     }
 
     private func dto(for definition: ActionDefinition, value: ActionValue?) -> AgentAction {
@@ -304,12 +334,24 @@ public final class AgentRouter {
         }
     }
 
+    // MARK: - 记录开关
+
+    private func setRecording(_ request: AgentRequest) throws -> AgentHTTPResponse {
+        struct Input: Decodable { var paused: Bool }
+        let input = try request.decodeBody(Input.self)
+        guard let recording else {
+            throw AgentFailure(code: .unsupported, message: "这个构建没有接入剪贴板监听，无法切换记录状态")
+        }
+        return try ok(AgentRecording(paused: recording(input.paused)))
+    }
+
     // MARK: - 统计
 
     private func stats() -> AgentStats {
         let categoryNames = Dictionary(uniqueKeysWithValues: categoryStore.load().map { ($0.id, $0.name) })
         let actionTitles = Dictionary(uniqueKeysWithValues: registry.definitions.map { ($0.id, $0.title) })
-        let usage = UsageStats.compute(items: repository.items,
+        // 口径与列表一致：Secret 卡片不计数，否则 agent 会发现「总数比能列出来的多」
+        let usage = UsageStats.compute(items: repository.items.filter { !$0.secret },
                                        actionCards: repository.actionCards,
                                        categoryNames: categoryNames,
                                        actionTitles: actionTitles)

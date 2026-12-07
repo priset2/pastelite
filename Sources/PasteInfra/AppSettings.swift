@@ -66,6 +66,8 @@ public final class AppSettings: ObservableObject {
         static let agentAPIPort = "agentAPIPort"
         static let pastePlainTextByDefault = "pastePlainTextByDefault"
         static let autoCollectStack = "autoCollectStack"
+        static let singleClickPastes = "singleClickPastes"
+        static let retentionDays = "retentionDays"
     }
 
     private let defaults: UserDefaults
@@ -110,6 +112,14 @@ public final class AppSettings: ObservableObject {
     /// 复制到支持粘贴队列的应用时自动入队（默认关闭）
     @Published public var autoCollectStack: Bool {
         didSet { defaults.set(autoCollectStack, forKey: Keys.autoCollectStack) }
+    }
+    /// 单击卡片直接粘贴。默认关闭：单击只选中，粘贴走回车、悬停胶囊或右键
+    @Published public var singleClickPastes: Bool {
+        didSet { defaults.set(singleClickPastes, forKey: Keys.singleClickPastes) }
+    }
+    /// 历史保留天数；0 表示不限。置顶的卡片不受影响。
+    @Published public var retentionDays: Int {
+        didSet { defaults.set(retentionDays, forKey: Keys.retentionDays) }
     }
     /// Agent 接口端口
     @Published public var agentAPIPort: Int {
@@ -158,6 +168,9 @@ public final class AppSettings: ObservableObject {
         self.excludedApps = defaults.dictionary(forKey: Keys.excludedApps) as? [String: String] ?? [:]
         self.pastePlainTextByDefault = defaults.bool(forKey: Keys.pastePlainTextByDefault)
         self.autoCollectStack = defaults.bool(forKey: Keys.autoCollectStack)
+        self.singleClickPastes = defaults.bool(forKey: Keys.singleClickPastes)
+        let storedRetention = defaults.integer(forKey: Keys.retentionDays)
+        self.retentionDays = Self.retentionChoices.contains(storedRetention) ? storedRetention : 0
         self.agentAPIEnabled = defaults.bool(forKey: Keys.agentAPIEnabled)
         let storedPort = defaults.integer(forKey: Keys.agentAPIPort)
         self.agentAPIPort = storedPort > 0 ? storedPort : 47820
@@ -174,6 +187,16 @@ public final class AppSettings: ObservableObject {
     }
 
     public static let limitChoices = [100, 200, 500, 1000, 2000]
+    /// 历史保留时长的可选项（天）；0 表示不限
+    public static let retentionChoices = [0, 7, 30, 90, 180, 365]
+
+    public static func retentionTitle(_ days: Int) -> String {
+        switch days {
+        case 0: return "不限"
+        case 365: return "1 年"
+        default: return "\(days) 天"
+        }
+    }
 }
 
 enum LaunchAtLogin {

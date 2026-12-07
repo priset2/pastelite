@@ -92,12 +92,13 @@ public final class AudioModule: ActionModule, ActionStateProviding, @unchecked S
 
     public func currentValue(for definition: ActionDefinition) async -> ActionValue? {
         switch definition.id {
-        case Self.volumeID, Self.muteID:
+        case Self.volumeID:
             guard let settings = try? CommandRunner.appleScript("get volume settings") else { return nil }
-            if definition.id == Self.muteID {
-                return .toggle(Self.field("output muted", in: settings) == "true")
-            }
             return .number(Double(Self.field("output volume", in: settings) ?? "") ?? 50)
+
+        case Self.muteID:
+            guard let settings = try? CommandRunner.appleScript("get volume settings") else { return nil }
+            return .toggle(Self.field("output muted", in: settings) == "true")
 
         case Self.micMuteID:
             guard let volume = AudioHardware.inputVolume() else { return .toggle(false) }
@@ -110,6 +111,30 @@ public final class AudioModule: ActionModule, ActionStateProviding, @unchecked S
         default:
             return nil
         }
+    }
+
+    /// 音量和静音来自同一条 `get volume settings`，一次 osascript（约 200 ms）一起取回；
+    /// 其余动作照常各读各的。
+    public func currentValues(for definitions: [ActionDefinition]) async -> [String: ActionValue] {
+        var values: [String: ActionValue] = [:]
+        let rest = definitions.filter { $0.id != Self.volumeID && $0.id != Self.muteID }
+        if rest.count != definitions.count, let settings = try? CommandRunner.appleScript("get volume settings") {
+            if definitions.contains(where: { $0.id == Self.volumeID }) {
+                values[Self.volumeID] = .number(Double(Self.field("output volume", in: settings) ?? "") ?? 50)
+            }
+            if definitions.contains(where: { $0.id == Self.muteID }) {
+                values[Self.muteID] = .toggle(Self.field("output muted", in: settings) == "true")
+            }
+        }
+        await withTaskGroup(of: (String, ActionValue?).self) { group in
+            for definition in rest {
+                group.addTask { (definition.id, await self.currentValue(for: definition)) }
+            }
+            for await (id, value) in group {
+                if let value { values[id] = value }
+            }
+        }
+        return values
     }
 
     /// 从 `output volume:50, input volume:80, output muted:false` 里取字段

@@ -13,6 +13,10 @@
 #   ./scripts/pastelite-agent categories
 #   ./scripts/pastelite-agent category "本周素材"
 #   ./scripts/pastelite-agent assign <card-id> '["分类ID"]'
+#   ./scripts/pastelite-agent stats
+#   ./scripts/pastelite-agent recording            # 查询是否暂停
+#   ./scripts/pastelite-agent recording pause      # 暂停记录（重启应用后自动恢复）
+#   ./scripts/pastelite-agent recording resume
 #
 # 环境变量：PASTELITE_PORT（默认 47820）、PASTELITE_TOKEN（默认读 token 文件）
 
@@ -27,6 +31,16 @@ if [ -z "$TOKEN" ]; then
   echo "找不到 agent token：先在 PasteLite 设置 → 模块 → Agent 接口中开启" >&2
   exit 1
 fi
+
+# 查询参数的值要做 URL 转义，否则搜索词里的空格、&、#、中文会把请求拆坏
+encode() {
+  printf '%s' "$1" | python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.stdin.read(), safe=""))'
+}
+
+usage() {
+  # 头部注释里「# 用法：」到下一个单独的「#」之间就是用法
+  sed -n '/^# 用法：/,/^#$/p' "$0" | sed -e 's/^# 用法：/用法：/' -e 's/^#   /  /'
+}
 
 call() {
   local method="$1" path="$2" body="${3:-}"
@@ -50,8 +64,8 @@ case "$cmd" in
     while [ $# -gt 0 ]; do
       case "$1" in
         --limit) query="${query}&limit=$2"; shift 2 ;;
-        --kind)  query="${query}&kind=$2"; shift 2 ;;
-        --q)     query="${query}&q=$2"; shift 2 ;;
+        --kind)  query="${query}&kind=$(encode "$2")"; shift 2 ;;
+        --q)     query="${query}&q=$(encode "$2")"; shift 2 ;;
         *) shift ;;
       esac
     done
@@ -67,9 +81,18 @@ case "$cmd" in
   categories) call GET /categories ;;
   category)   call POST /categories "{\"name\": $(printf '%s' "$1" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')}" ;;
   assign)     call POST "/cards/$1/categories" "{\"ids\": $2}" ;;
+  stats)      call GET /stats ;;
+  recording)
+    case "${1:-}" in
+      pause)  call POST /recording '{"paused":true}' ;;
+      resume) call POST /recording '{"paused":false}' ;;
+      "")     call GET /recording ;;
+      *) echo "用法：$0 recording [pause|resume]" >&2; exit 2 ;;
+    esac
+    ;;
   *)
     echo "未知命令：$cmd" >&2
-    sed -n '3,18p' "$0" >&2
+    usage >&2
     exit 2
     ;;
 esac

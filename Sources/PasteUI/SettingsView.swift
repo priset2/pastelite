@@ -133,8 +133,26 @@ private struct GeneralTab: View {
             }
 
             Section {
+                Toggle("记录剪贴板历史", isOn: Binding(
+                    get: { !viewModel.recordingPaused },
+                    set: { viewModel.setRecording(paused: !$0) }
+                ))
+                if viewModel.recordingPaused {
+                    Label("已暂停：这期间复制的内容不会进入历史，也不会同步。", systemImage: "pause.circle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            } header: {
+                Text("剪贴板记录")
+            }
+
+            Section {
                 Toggle("粘贴时默认使用纯文本", isOn: $settings.pastePlainTextByDefault)
+                Toggle("单击卡片直接粘贴", isOn: $settings.singleClickPastes)
                 Toggle("复制后自动加入粘贴队列", isOn: $settings.autoCollectStack)
+                Text(viewModel.settings.singleClickPastes
+                     ? "单击内容卡片就粘贴到上一个应用。⌘ 点选仍然是多选；双击依旧是复制。"
+                     : "默认单击只选中、双击复制。开启后单击内容卡片就直接粘贴，手快的人少点一次。")
+                    .font(.caption).foregroundStyle(.secondary)
             } header: {
                 Text("粘贴")
             }
@@ -143,7 +161,10 @@ private struct GeneralTab: View {
                 Picker("历史记录上限", selection: $settings.historyLimit) {
                     ForEach(AppSettings.limitChoices, id: \.self) { Text("\($0) 条") }
                 }
-                Text("超过上限后自动淘汰最早的记录，置顶的卡片不受影响。")
+                Picker("保留时长", selection: $settings.retentionDays) {
+                    ForEach(AppSettings.retentionChoices, id: \.self) { Text(AppSettings.retentionTitle($0)) }
+                }
+                Text("超过上限或保留时长后自动淘汰最早的记录。置顶的卡片、放进板块的卡片不受影响。")
                     .font(.caption).foregroundStyle(.secondary)
             } header: {
                 Text("历史记录")
@@ -177,10 +198,18 @@ private struct GeneralTab: View {
             Section {
                 HStack(spacing: 10) {
                     Button("导出备份…") { viewModel.exportBackup() }
+                        .disabled(viewModel.isWorking)
                     Button("导入备份…") { viewModel.importBackup() }
+                        .disabled(viewModel.isWorking)
+                    if viewModel.isWorking { ProgressView().controlSize(.small) }
+                }
+                if let error = viewModel.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
                 }
             } header: {
                 Text("备份")
+            } footer: {
+                Text("备份包含历史、板块、规则与图片 / PDF。Secret 卡片默认不放进备份；需要的话导出时可以用口令加密。")
             }
 
             Section {
@@ -231,12 +260,23 @@ private struct HotkeyTab: View {
             Section("面板内按键") {
                 keyRow("← →", "在卡片间移动")
                 keyRow("回车", "粘贴内容卡片 / 执行动作卡片")
+                keyRow("⌥回车", "以纯文本粘贴")
                 keyRow("空格", "预览（动作卡片可在此调整参数）")
-                keyRow("⌘⌫", "删除当前卡片")
                 keyRow("⌘ 1–9", "直接粘贴第 N 张卡片")
+                keyRow("⇧⌘ 1–9", "把当前卡片加入 / 移出第 N 个板块")
+                keyRow("⌘A", "标记当前筛选下的全部内容卡片")
+                keyRow("⌘C", "复制；有多选时把选中的卡片合并复制")
                 keyRow("⌘S / ⌘⇧S", "加入 / 移出粘贴队列")
                 keyRow("⌘↩", "粘贴队列的下一张")
+                keyRow("⌘Z", "撤销最近一次队列粘贴（卡片放回原位）")
+                keyRow("⌘⌫", "删除当前卡片；有多选时按两次确认")
                 keyRow("Esc", "关闭面板")
+            }
+            Section("鼠标") {
+                keyRow("悬停", "选中卡片，并出现「粘贴」小按钮")
+                keyRow("单击 / 双击", "单击选中、双击复制（可在「通用」里改成单击直接粘贴）")
+                keyRow("⌘ 点击", "多选，可合并复制、批量加入队列或删除")
+                keyRow("右键", "转换并粘贴、粘贴为文件、板块、Secret、片段")
             }
         }
         .formStyle(.grouped)

@@ -41,7 +41,7 @@ private struct RulesList: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("自动化规则")
                         .font(.title3.weight(.semibold))
-                    Text("把重复的整理交给规则：从某个应用复制时自动归入板块，粘到某个应用时自动转成纯文本。")
+                    Text("把重复的整理交给规则：从某个应用复制时自动归入板块，粘到某个应用时自动转成纯文本，验证码、密钥之类的自动标成 Secret 或干脆不记录。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -92,7 +92,8 @@ private struct RulesList: View {
                 VStack(alignment: .leading, spacing: 6) {
                     example("从豆包复制 → 归入「豆包」板块：复制进来的文字自动带上分类，面板里一点就能筛出来。")
                     example("粘贴到 iTerm → 纯文本：网页里带格式的代码不会再带一堆样式。")
-                    example("规则只在该应用是来源 / 目标时生效，不影响其他地方的正常粘贴。")
+                    example("6 位数字的验证码 → 不记录：所有应用 + 内容匹配 ^\\d{6}$，复制过的验证码不会再留在历史里。")
+                    example("勾了「对所有应用」的规则对每个来源都生效；没勾时只在该应用是来源 / 目标时生效。")
                 }
                 .padding(.top, 2)
             }
@@ -206,6 +207,10 @@ struct RuleDraft: Identifiable {
     var direction: RuleDirection
     var bundleIDsText: String
     var nameContains: String
+    /// 不限定应用，对所有来源生效
+    var appliesToAllApps: Bool
+    /// 只有正文匹配这段正则时才命中；空表示不看内容
+    var contentRegex: String
     var kind: ClipKind?
     var action: RuleAction
     var categoryID: String?
@@ -217,6 +222,8 @@ struct RuleDraft: Identifiable {
         direction = .paste
         bundleIDsText = ""
         nameContains = ""
+        appliesToAllApps = false
+        contentRegex = ""
         kind = nil
         action = .plainText
         categoryID = nil
@@ -229,6 +236,8 @@ struct RuleDraft: Identifiable {
         direction = rule.direction
         bundleIDsText = rule.target.bundleIDs.joined(separator: ", ")
         nameContains = rule.target.nameContains
+        appliesToAllApps = rule.isGlobal
+        contentRegex = rule.contentRegex ?? ""
         kind = rule.kinds.first
         action = rule.action
         categoryID = rule.categoryID
@@ -246,10 +255,13 @@ struct RuleDraft: Identifiable {
         AppTarget(bundleIDs: bundleIDs, nameContains: nameContains.trimmingCharacters(in: .whitespaces))
     }
 
+    /// 填完整了才能保存：有名字、应用范围明确（指定了应用，或勾了「所有应用」）、正则写得对、动作需要的参数齐全
     var isValid: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty
-            && !target.isEmpty
-            && (action != .assignCategory || categoryID != nil)
+        toRule().isUsable
+    }
+
+    var isContentRegexValid: Bool {
+        toRule().isContentRegexValid
     }
 
     func toRule() -> AutomationRule {
@@ -261,6 +273,10 @@ struct RuleDraft: Identifiable {
             kinds: kind.map { [$0] } ?? [],
             action: action,
             categoryID: categoryID,
+            // 空字符串按「不看内容」存，免得规则文件里留一堆空值
+            contentRegex: contentRegex.trimmingCharacters(in: .whitespaces).isEmpty
+                ? nil : contentRegex.trimmingCharacters(in: .whitespaces),
+            appliesToAllApps: appliesToAllApps,
             createdAt: createdAt
         )
     }
@@ -280,6 +296,8 @@ private struct RuleEditorSheet: View {
     @State private var action: RuleAction
     @State private var categoryID: String?
     @State private var newCategoryName = ""
+    @State private var appliesToAllApps: Bool
+    @State private var contentRegex: String
 
     init(viewModel: SettingsViewModel, draft: RuleDraft, onSave: @escaping (AutomationRule) -> Void) {
         self.viewModel = viewModel
@@ -292,6 +310,8 @@ private struct RuleEditorSheet: View {
         _kind = State(initialValue: draft.kind)
         _action = State(initialValue: draft.action)
         _categoryID = State(initialValue: draft.categoryID)
+        _appliesToAllApps = State(initialValue: draft.appliesToAllApps)
+        _contentRegex = State(initialValue: draft.contentRegex)
     }
 
     private var current: RuleDraft {
@@ -300,10 +320,17 @@ private struct RuleEditorSheet: View {
         draft.direction = direction
         draft.bundleIDsText = bundleIDsText
         draft.nameContains = nameContains
+        draft.appliesToAllApps = appliesToAllApps
+        draft.contentRegex = contentRegex
         draft.kind = kind
         draft.action = action
         draft.categoryID = categoryID
         return draft
+    }
+
+    /// 没指定任何应用，也没勾「所有应用」
+    private var hasNoScope: Bool {
+        !appliesToAllApps && current.target.isEmpty
     }
 
     var body: some View {
@@ -328,24 +355,46 @@ private struct RuleEditorSheet: View {
                 }
 
                 Section {
-                    Menu {
-                        ForEach(runningApps, id: \.bundleID) { app in
-                            Button(app.name) {
-                                bundleIDsText = app.bundleID
-                                nameContains = ""
-                                if name.isEmpty { name = app.name }
+                    Toggle("对所有应用生效", isOn: $appliesToAllApps)
+                    if !appliesToAllApps {
+                        Menu {
+                            ForEach(runningApps, id: \.bundleID) { app in
+                                Button(app.name) {
+                                    bundleIDsText = app.bundleID
+                                    nameContains = ""
+                                    if name.isEmpty { name = app.name }
+                                }
                             }
+                        } label: {
+                            Label("从运行中的应用选择", systemImage: "app.badge")
                         }
-                    } label: {
-                        Label("从运行中的应用选择", systemImage: "app.badge")
-                    }
 
-                    TextField("Bundle ID", text: $bundleIDsText, prompt: Text("com.googlecode.iterm2，多个用逗号分隔"))
-                    TextField("应用名包含", text: $nameContains, prompt: Text("豆包"))
+                        TextField("Bundle ID", text: $bundleIDsText, prompt: Text("com.googlecode.iterm2，多个用逗号分隔"))
+                        TextField("应用名包含", text: $nameContains, prompt: Text("豆包"))
+                    }
                 } header: {
                     Text("应用")
                 } footer: {
-                    Text("Bundle ID 精确匹配，应用名是模糊匹配；两者填一个即可，都填时为「或」。")
+                    if hasNoScope {
+                        Text("指定一个应用，或者勾选「对所有应用生效」。两者都没有的规则不会生效，保存按钮是灰的。")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("Bundle ID 精确匹配，应用名是模糊匹配；两者填一个即可，都填时为「或」。")
+                    }
+                }
+
+                Section {
+                    TextField("正则表达式", text: $contentRegex, prompt: Text("留空表示不看内容，例如 ^\\d{6}$"))
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(current.isContentRegexValid ? Color.primary : Color.red)
+                    if !current.isContentRegexValid {
+                        Label("正则写法有误，这条规则不会命中任何内容", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("内容匹配（可选）")
+                } footer: {
+                    Text("只对正文匹配这段正则的内容生效，例如把 6 位数字的验证码挡在历史之外。图片按识别出的文字匹配。")
                 }
 
                 Section {
@@ -354,6 +403,9 @@ private struct RuleEditorSheet: View {
                             Text(action.title).tag(action)
                         }
                     }
+                    Text(action.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     if action == .assignCategory {
                         Picker("分类", selection: $categoryID) {
                             Text("未选择").tag(String?.none)
@@ -403,7 +455,7 @@ private struct RuleEditorSheet: View {
             }
             .padding(14)
         }
-        .frame(width: 540, height: 590)
+        .frame(width: 560, height: 680)
         .onChange(of: direction) { _, newValue in
             if !RuleAction.actions(for: newValue).contains(action) {
                 action = RuleAction.actions(for: newValue).first ?? .plainText

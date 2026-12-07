@@ -137,28 +137,37 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
     /// 卡片上可以展示的正文；Secret 卡片默认遮罩
     public var displayBody: String { secret ? "••••••••" : body }
 
-    /// 片段变量展开：{date}、{time}、{datetime}、{clipboard}、{uuid}
+    /// 片段变量展开：`{date}`、`{time}`、`{datetime}`、`{clipboard}`、`{uuid}` 等，见 `SnippetExpander`
     public func expandedSnippetText(clipboard: String?) -> String {
         guard snippet, let text else { return text ?? "" }
-        let now = Date()
-        let date = DateFormatter()
-        date.locale = Locale(identifier: "zh_CN")
-        date.dateFormat = "yyyy-MM-dd"
-        let time = DateFormatter()
-        time.locale = Locale(identifier: "zh_CN")
-        time.dateFormat = "HH:mm"
-        let datetime = DateFormatter()
-        datetime.locale = Locale(identifier: "zh_CN")
-        datetime.dateFormat = "yyyy-MM-dd HH:mm"
-        return text
-            .replacingOccurrences(of: "{date}", with: date.string(from: now))
-            .replacingOccurrences(of: "{time}", with: time.string(from: now))
-            .replacingOccurrences(of: "{datetime}", with: datetime.string(from: now))
-            .replacingOccurrences(of: "{clipboard}", with: clipboard ?? "")
-            .replacingOccurrences(of: "{uuid}", with: UUID().uuidString)
+        return SnippetExpander.expand(text, clipboard: clipboard)
     }
 
-    /// 用于去重的内容指纹
+    /// 与另一张卡片内容相同。和 `fingerprint` 相等价，但不拼字符串，
+    /// 富文本不用每次把整段 RTF 做 base64，适合在去重时对整段历史逐条比较。
+    public func hasSameContent(as other: ClipItem) -> Bool {
+        guard kind == other.kind else { return false }
+        switch kind {
+        case .text:
+            return text == other.text
+        case .link:
+            return (urlString ?? text) == (other.urlString ?? other.text)
+        case .richText:
+            if richTextData != nil || other.richTextData != nil { return richTextData == other.richTextData }
+            if htmlData != nil || other.htmlData != nil { return htmlData == other.htmlData }
+            return text == other.text
+        case .color:
+            return colorHex == other.colorHex
+        case .image:
+            return (contentDigest ?? imageFileName) == (other.contentDigest ?? other.imageFileName)
+        case .pdf:
+            return (contentDigest ?? pdfFileName) == (other.contentDigest ?? other.pdfFileName)
+        case .file:
+            return filePaths == other.filePaths
+        }
+    }
+
+    /// 用于去重、同步与墓碑的内容指纹
     public var fingerprint: String {
         switch kind {
         case .text: return "text:" + (text ?? "")

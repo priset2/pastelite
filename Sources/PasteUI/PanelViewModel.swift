@@ -33,6 +33,10 @@ public final class PanelViewModel: ObservableObject {
     @Published public var notice: String?
     /// ⌘ 点选的卡片（多选）；普通点选会清空
     @Published public private(set) var markedIDs: Set<String> = []
+    /// 多选删除的确认态：第一次按 ⌘⌫ 只是提示，再按一次才真删
+    @Published public private(set) var isConfirmingBatchDelete = false
+    /// 剪贴板记录处于暂停状态（由 AppContainer 跟着监听器同步）。面板据此给出提示
+    @Published public var isRecordingPaused = false
     @Published public private(set) var isExecuting = false
     /// 从粘贴栈弹出后等待结果；失败时用来还原队首
     public private(set) var pendingStackRestoreID: UUID?
@@ -41,6 +45,8 @@ public final class PanelViewModel: ObservableObject {
 
     private let categoryStore: CategoryStore
     public let stackStore: StackStore
+    /// Secret 卡片使用前的身份验证；默认走 Touch ID / 登录密码，测试里换成直接放行
+    public var secretGate: SecretAuthenticator = SecretGate.system
     public let repository: HistoryRepository
     public let settings: AppSettings
     public let registry: ModuleRegistry
@@ -49,6 +55,8 @@ public final class PanelViewModel: ObservableObject {
     public var onClose: (() -> Void)?
     /// 粘贴内容卡片：(条目, 是否纯文本)
     public var onPaste: ((ClipItem, Bool) -> Void)?
+    /// 以文件形式粘贴（图片 → PNG，文本 → TXT）
+    public var onPasteFile: ((ClipItem) -> Void)?
     /// 打开独立的粘贴队列浮窗
     public var onOpenStack: (() -> Void)?
     public var onError: ((Error) -> Void)?
@@ -58,6 +66,12 @@ public final class PanelViewModel: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var noticeTask: Task<Void, Never>?
+    /// 当前提示消失时的收尾（比如取消「再按一次确认」的状态）
+    private var noticeExpiry: (() -> Void)?
+    /// 状态读取的代次：面板重新打开后，旧一轮的结果不再覆盖新一轮
+    private var stateRefreshToken = 0
+    private var countCache: [PanelFilter: Int] = [:]
+    private var countCacheRevision = -1
 
     // 面板每次刷新会多次读取 filteredEntries；缓存一次，避免反复排序/过滤整段历史。
     private struct FilterCacheKey: Equatable {
@@ -108,12 +122,14 @@ public final class PanelViewModel: ObservableObject {
             // @Published 在 willSet 发值，此时 repository.items 还是旧数组；
             // 挪到下一轮主线程，确保读到变更后的完整仓库再更新选中项。
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] items, _ in
+            .sink { [weak self] _, _ in
                 guard let self else { return }
                 // $items 是变更后的新值：先让筛选缓存失效，再重新计算选中项
                 self.dataRevision &+= 1
                 self.invalidateFilteredEntries()
-                self.stackStore.prune(keeping: Set(items.map(\.id)))
+                // 清理队列要用仓库「此刻」的内容。这个回调晚一拍才到，期间用户可能已经把卡片加进了队列；
+                // 拿发出来那一刻的旧列表（尤其是订阅时的空列表）去清，会把刚加的卡片又删掉
+                self.stackStore.prune(keeping: Set(self.repository.items.map(\.id)))
                 let entries = self.filteredEntries
                 if self.justOpened, !entries.isEmpty {
                     // 刚打开时仓库可能还在加载，数据到位后重新定位到最新一张
@@ -231,6 +247,7 @@ public final class PanelViewModel: ObservableObject {
         query = ""
         previewEntry = nil
         pendingDestructiveID = nil
+        isConfirmingBatchDelete = false
         selection = allEntries.first?.id
         refreshStates()
     }
@@ -259,20 +276,23 @@ public final class PanelViewModel: ObservableObject {
         }
     }
 
-    /// 异步读取动作的系统当前状态（开关是否开启、音量多少…）
+    /// 异步读取动作的系统当前状态（开关是否开启、音量多少…）。
+    ///
+    /// 每个状态背后都是一条系统命令（osascript / defaults），一条要一两百毫秒。
+    /// 以前是逐个 await，十几个动作要把面板拖上一两秒才显示完；
+    /// 现在一次交给注册表：不同模块并发，同一个模块里能合并的系统调用由模块自己合并。
     public func refreshStates() {
         // 需要系统授权才能读状态的（如蓝牙）不在打开面板时批量询问
         let definitions = registry.definitions.filter { $0.parameter != nil && !$0.stateNeedsConsent }
         guard !definitions.isEmpty else { return }
+        stateRefreshToken &+= 1
+        let token = stateRefreshToken
         Task { [weak self, registry] in
-            var result: [String: ActionValue] = [:]
-            for definition in definitions {
-                let value = await Task.detached(priority: .utility) {
-                    await registry.currentValue(for: definition)
-                }.value
-                if let value { result[definition.id] = value }
-            }
-            guard let self, !result.isEmpty else { return }
+            let result = await Task.detached(priority: .utility) {
+                await registry.currentValues(for: definitions)
+            }.value
+            // 面板已经收起又打开过：这一轮是旧的，丢掉
+            guard let self, !result.isEmpty, token == self.stateRefreshToken else { return }
             self.states.merge(result) { _, new in new }
         }
     }
@@ -421,18 +441,51 @@ public final class PanelViewModel: ObservableObject {
     }
 
     public func paste(_ item: ClipItem, plainText: Bool = false, transform: TextTransform? = nil) {
-        if item.secret {
+        guard !item.secret else {
             Task { [weak self] in
-                guard let self else { return }
-                guard await SecretGate.authenticate() else {
-                    self.showNotice("未通过验证，未粘贴")
-                    return
-                }
+                guard let self, await self.authorize(item, action: "粘贴") else { return }
                 self.performPaste(item, plainText: plainText, transform: transform)
             }
             return
         }
         performPaste(item, plainText: plainText, transform: transform)
+    }
+
+    /// 跟着剪贴板监听器的暂停状态走（由 AppContainer 调用）
+    public func followRecording(of watcher: ClipboardWatcher) {
+        isRecordingPaused = watcher.isPaused
+        watcher.$isPaused
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] paused in
+                if paused != self?.isRecordingPaused { self?.isRecordingPaused = paused }
+            }
+            .store(in: &cancellables)
+    }
+
+    /// 以文件形式粘贴：访达、邮件、聊天软件收到的是一个 PNG / TXT 文件。Secret 卡片同样先验证
+    public func pasteAsFile(_ item: ClipItem) {
+        guard pasteService.canWriteAsFile(item) else {
+            showNotice("这张卡片不能以文件形式粘贴")
+            return
+        }
+        guard item.secret else {
+            onPasteFile?(item)
+            return
+        }
+        Task { [weak self] in
+            guard let self, await self.authorize(item, action: "粘贴") else { return }
+            self.onPasteFile?(item)
+        }
+    }
+
+    /// Secret 卡片使用前的身份验证；非 Secret 卡片直接放行。没通过时给出提示并返回 false
+    private func authorize(_ item: ClipItem, action: String) async -> Bool {
+        guard item.secret else { return true }
+        guard await secretGate("验证后\(action) Secret 卡片") else {
+            showNotice("未通过验证，未\(action)")
+            return false
+        }
+        return true
     }
 
     private func performPaste(_ item: ClipItem, plainText: Bool, transform: TextTransform?) {
@@ -459,20 +512,16 @@ public final class PanelViewModel: ObservableObject {
     }
 
     public func copy(_ item: ClipItem) {
-        if item.secret {
-            Task { [weak self] in
-                guard let self else { return }
-                guard await SecretGate.authenticate(reason: "验证后复制 Secret 卡片") else {
-                    self.showNotice("未通过验证，未复制")
-                    return
-                }
-                self.pasteService.write(item, plainText: false)
-                self.showNotice("已复制")
-            }
+        guard item.secret else {
+            pasteService.write(item, plainText: false)
+            showNotice("已复制")
             return
         }
-        pasteService.write(item, plainText: false)
-        showNotice("已复制")
+        Task { [weak self] in
+            guard let self, await self.authorize(item, action: "复制") else { return }
+            self.pasteService.write(item, plainText: false)
+            self.showNotice("已复制")
+        }
     }
 
     public func toggleSecret(_ item: ClipItem) {
@@ -491,15 +540,17 @@ public final class PanelViewModel: ObservableObject {
         showNotice("已保存")
     }
 
-    /// OCR / 摘录出来的文字：存成一条新的文本卡片
+    /// OCR / 识别二维码得到的文字：存成一张新卡片。内容是链接就按链接卡存，可以点开、也会同步
     public func createTextCard(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             showNotice("没有可保存的文字")
             return
         }
-        repository.add(ClipItem(kind: .text, text: trimmed))
-        showNotice("已存为文本卡片")
+        let kind = ClipKindClassifier.classify(trimmed)
+        repository.add(ClipItem(kind: kind, text: trimmed,
+                                urlString: kind == .link ? trimmed : nil))
+        showNotice(kind == .link ? "已存为链接卡片" : "已存为文本卡片")
     }
 
     /// 把文本里的链接拆成独立链接卡：链接去掉后还剩正文就写回原卡，否则删掉原卡
@@ -592,12 +643,26 @@ public final class PanelViewModel: ObservableObject {
         showNotice("已清空粘贴栈")
     }
 
-    /// 粘贴栈：取出队首并粘贴，粘完即出栈；失败时由 PasteController 还原
+    /// 粘贴栈：取出队首并粘贴，粘完即出栈；失败时由 PasteController 还原。
+    /// 队首是 Secret 时先验证——以前这条路径绕过了验证，队列里的密码不经 Touch ID 就能粘出去
     public func pasteNextFromStack() {
         guard let item = stackItems.first else {
             showNotice("粘贴栈是空的")
             return
         }
+        guard item.secret else {
+            popAndPaste(item)
+            return
+        }
+        Task { [weak self] in
+            guard let self, await self.authorize(item, action: "粘贴") else { return }
+            // 验证期间队列可能变了：只认仍然是队首的那张
+            guard self.stackItems.first?.id == item.id else { return }
+            self.popAndPaste(item)
+        }
+    }
+
+    private func popAndPaste(_ item: ClipItem) {
         pendingStackRestoreID = item.id
         lastStackPaste = (item.id, 0)
         stackStore.popNext()
@@ -637,7 +702,6 @@ public final class PanelViewModel: ObservableObject {
         repository.items.filter { $0.categoryList.contains(category.id) }.count
     }
 
-    @discardableResult
     /// Agent 接口改了分类后，让面板重新读取
     public func reloadCategories() {
         categories = categoryStore.load()
@@ -717,8 +781,20 @@ public final class PanelViewModel: ObservableObject {
         }
     }
 
-    /// 某类卡片当前有多少张（用于只显示有内容的类型）
+    /// 某类卡片当前有多少张（用于只显示有内容的类型）。
+    /// 面板每次重绘都会给每个筛选项各问一次，所以按数据版本缓存：历史没变就不再扫
     public func count(for filter: PanelFilter) -> Int {
+        if countCacheRevision != dataRevision {
+            countCache = [:]
+            countCacheRevision = dataRevision
+        }
+        if let cached = countCache[filter] { return cached }
+        let value = uncachedCount(for: filter)
+        countCache[filter] = value
+        return value
+    }
+
+    private func uncachedCount(for filter: PanelFilter) -> Int {
         switch filter {
         case .all:
             return repository.items.count
@@ -819,6 +895,33 @@ public final class PanelViewModel: ObservableObject {
         delete(entry)
     }
 
+    /// ⌘⌫：有多选时需要按两次确认（一次 ⌘A 全选之后手滑删掉整段历史，代价太大）
+    public func requestDeleteMarked() {
+        let count = markedEntries.count
+        guard !markedIDs.isEmpty, count > 0 else {
+            deleteSelected()
+            return
+        }
+        guard isConfirmingBatchDelete else {
+            isConfirmingBatchDelete = true
+            showNotice("再按一次 ⌘⌫ 删除已选的 \(count) 张卡片") { [weak self] in
+                self?.isConfirmingBatchDelete = false
+            }
+            return
+        }
+        deleteMarked()
+    }
+
+    /// 立即删除多选的全部卡片。右键菜单走这里：菜单项上已经写明了张数，本身就是明确意图
+    public func deleteMarked() {
+        let entries = markedEntries
+        guard !markedIDs.isEmpty, !entries.isEmpty else { return }
+        isConfirmingBatchDelete = false
+        for entry in entries { delete(entry) }
+        markedIDs = []
+        showNotice("已删除 \(entries.count) 张卡片")
+    }
+
     public func delete(_ entry: CardEntry) {
         if previewEntry?.id == entry.id { previewEntry = nil }
         switch entry {
@@ -844,12 +947,24 @@ public final class PanelViewModel: ObservableObject {
         showNotice("已清空")
     }
 
-    private func showNotice(_ text: String) {
+    /// 给面板外部（PanelController）用的提示
+    public func notify(_ text: String) {
+        showNotice(text)
+    }
+
+    /// 显示一条会自动消失的提示。`onExpire` 在提示结束时调用（被新提示顶掉也算结束）
+    private func showNotice(_ text: String, onExpire: (() -> Void)? = nil) {
+        noticeExpiry?()
+        noticeExpiry = onExpire
         withAnimation(Motion.spring) { notice = text }
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_600_000_000)
-            if !Task.isCancelled { withAnimation(.easeIn(duration: 0.2)) { self?.notice = nil } }
+            guard !Task.isCancelled else { return }
+            let expiry = self?.noticeExpiry
+            self?.noticeExpiry = nil
+            withAnimation(.easeIn(duration: 0.2)) { self?.notice = nil }
+            expiry?()
         }
     }
 
@@ -915,7 +1030,7 @@ public final class PanelViewModel: ObservableObject {
             return true
         case kVK_Delete:
             guard command else { return false }
-            deleteSelected()
+            requestDeleteMarked()
             return true
         default:
             if command, let index = Self.digitKeyCodes.firstIndex(of: event.keyCode) {

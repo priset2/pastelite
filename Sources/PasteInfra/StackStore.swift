@@ -57,6 +57,13 @@ public final class StackStore: ObservableObject {
         return id
     }
 
+    /// 队列里的卡片被重新复制的同内容卡片取代（id 变了）时，把位置让给新卡片
+    public func relink(from oldID: UUID, to newID: UUID) {
+        guard stack.contains(oldID) else { return }
+        stack.relink(from: oldID, to: newID)
+        persist()
+    }
+
     /// 粘贴失败时把刚弹出的卡片放回队首
     public func restore(_ clipID: UUID) {
         stack.restoreFirst(clipID)

@@ -187,7 +187,8 @@ import Testing
     }
 
     @Test("墓碑中的条目不会回来") func respectsTombstones() {
-        let result = SyncMerge.merge(local: [], remote: [item("gone")], tombstones: ["text:gone"], limit: 100)
+        let tombstones: Set<String> = [TombstoneKey.compute("text:gone")]
+        let result = SyncMerge.merge(local: [], remote: [item("gone")], tombstones: tombstones, limit: 100)
         #expect(result.items.isEmpty && result.added == 0)
     }
 

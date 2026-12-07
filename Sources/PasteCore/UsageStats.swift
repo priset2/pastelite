@@ -1,26 +1,26 @@
 import Foundation
 
 /// 使用统计：全部由纯函数计算，方便测试，也方便 agent 接口复用。
-public struct UsageStats: Sendable {
-    public struct KindSlice: Identifiable, Sendable {
+public struct UsageStats: Sendable, Equatable {
+    public struct KindSlice: Identifiable, Sendable, Equatable {
         public var id: String { kind.rawValue }
         public let kind: ClipKind
         public let count: Int
     }
 
-    public struct NamedSlice: Identifiable, Sendable {
+    public struct NamedSlice: Identifiable, Sendable, Equatable {
         public let id: String
         public let name: String
         public let count: Int
     }
 
-    public struct DayBucket: Identifiable, Sendable {
+    public struct DayBucket: Identifiable, Sendable, Equatable {
         public var id: Date { day }
         public let day: Date
         public let count: Int
     }
 
-    public struct HourBucket: Identifiable, Sendable {
+    public struct HourBucket: Identifiable, Sendable, Equatable {
         public var id: Int { hour }
         public let hour: Int
         public let count: Int

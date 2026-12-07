@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 import PasteCore
 
 /// 运行时历史状态：维护内容卡片与动作卡片、应用策略、去抖保存。
@@ -9,10 +9,15 @@ public final class HistoryRepository: ObservableObject {
     @Published public private(set) var items: [ClipItem] = []
     /// 执行过的动作卡片（如「音量 65%」）
     @Published public private(set) var actionCards: [ActionCard] = []
-    /// 已删除内容指纹：同步时用于阻止其它设备把删掉的条目合并回来
-    @Published public private(set) var tombstones: Set<String> = []
+    /// 墓碑：已删除内容的指纹哈希 → 删除时间。
+    /// 用于同步时阻止其它设备把删掉的条目合并回来。只存哈希，不落明文；Secret 卡片不写墓碑。
+    @Published public private(set) var tombstoneEntries: [String: Date] = [:]
+    /// 供合并与同步使用的墓碑键集合
+    public var tombstones: Set<String> { Set(tombstoneEntries.keys) }
     /// 内容发生变化（增删合并）时回调，供同步服务去抖触发
     public var onChange: (() -> Void)?
+    /// 去重时一张旧卡片被重新复制的内容取代：通知依赖卡片 id 的地方（粘贴队列）改挂到新卡片
+    public var onReplace: ((_ old: ClipItem, _ new: ClipItem) -> Void)?
 
     private let store: HistoryPersisting
     private let actionStore: ActionCardPersisting?
@@ -22,55 +27,88 @@ public final class HistoryRepository: ObservableObject {
     private var pendingSave: DispatchWorkItem?
     private var pendingActionSave: DispatchWorkItem?
     private let saveDelay: TimeInterval
+    /// 历史、动作卡片、墓碑都写在这条串行队列上：去抖保存和 flush 不会交错，
+    /// 退出时最后落盘的一定是最新内容
+    private let saveQueue = DispatchQueue(label: "com.pastelite.history-save", qos: .utility)
+    private let historySnapshot = SnapshotBox<ClipItem>()
+    private let actionSnapshot = SnapshotBox<ActionCard>()
 
     public init(store: HistoryPersisting, actionStore: ActionCardPersisting? = nil,
                 tombstoneStore: TombstoneStore? = nil,
-                imageStore: ImageStore, limit: Int, saveDelay: TimeInterval = 0.8) {
+                imageStore: ImageStore, limit: Int, retentionDays: Int = 0, saveDelay: TimeInterval = 0.8) {
         self.store = store
         self.actionStore = actionStore
         self.tombstoneStore = tombstoneStore
         self.imageStore = imageStore
-        self.policy = HistoryPolicy(limit: limit)
+        self.policy = HistoryPolicy(limit: limit, retentionDays: retentionDays)
         self.saveDelay = saveDelay
     }
 
     public func load() {
         do {
             items = try store.load()
-            imageStore.purgeOrphans(referenced: Set(items.compactMap(\.imageFileName)))
         } catch {
             Log.storage.error("加载历史失败: \(error.localizedDescription, privacy: .public)")
         }
-        if let actionStore {
-            actionCards = (try? actionStore.load()) ?? []
-        }
         if let tombstoneStore {
-            tombstones = (try? tombstoneStore.load()) ?? []
-            items.removeAll { tombstones.contains($0.fingerprint) }
+            if let stored = try? tombstoneStore.load() {
+                for entry in stored { tombstoneEntries[entry.key] = entry.deletedAt }
+            }
+            pruneTombstones()
+            items.removeAll { tombstoneEntries[$0.tombstoneKey] != nil }
         }
+        items = policy.trim(items)
+        // 孤儿附件只在历史非空时清理。历史为空但附件还在，多半是 history.json 损坏后被备份成了空列表；
+        // 这时保留附件，用户还能从 .corrupt 备份里把内容找回来。
+        // 引用集合必须同时包含图片和 PDF——两类附件放在同一个目录，漏掉任何一类都会在启动时被删光。
+        guard !items.isEmpty else { return }
+        let referenced = Set(items.compactMap(\.imageFileName) + items.compactMap(\.pdfFileName))
+        imageStore.purgeOrphans(referenced: referenced)
     }
 
     // MARK: - 内容卡片
 
     public func setLimit(_ limit: Int) {
         guard limit != policy.limit else { return }
-        policy = HistoryPolicy(limit: limit)
-        let trimmed = policy.trim(items)
+        policy = HistoryPolicy(limit: limit, retentionDays: policy.retentionDays)
+        applyPolicy()
+    }
+
+    /// 按天数保留；0 表示不限。置顶的卡片不受影响。
+    public func setRetention(days: Int) {
+        let days = max(0, days)
+        guard days != policy.retentionDays else { return }
+        policy = HistoryPolicy(limit: policy.limit, retentionDays: days)
+        applyPolicy()
+    }
+
+    /// 清掉超过保留时长的卡片。应用常驻时定期调用，不必等重启。
+    public func purgeExpired() { applyPolicy() }
+
+    private func applyPolicy(now: Date = Date()) {
+        let trimmed = policy.trim(items, now: now)
         guard trimmed.count != items.count else { return }
-        let removed = items.filter { old in !trimmed.contains(where: { $0.id == old.id }) }
+        let removed = Self.removed(from: items, to: trimmed)
         items = trimmed
         cleanupImages(for: removed)
         scheduleSave()
+        onChange?()
     }
 
-    public func add(_ item: ClipItem) {
-        tombstones.remove(item.fingerprint)   // 重新复制已删除内容 → 视为恢复
+    /// 加入一张卡片。返回最终存下的那张——内容与已有卡片相同时，它是合并了旧卡片标记的新条目。
+    @discardableResult
+    public func add(_ item: ClipItem) -> ClipItem {
+        // 重新复制已删除内容 → 视为恢复。墓碑要立刻落盘，否则重启后这张卡片又会被墓碑删掉
+        if tombstoneEntries.removeValue(forKey: item.tombstoneKey) != nil { saveTombstones() }
         let before = items
         items = policy.insert(item, into: items)
-        let removed = before.filter { old in !items.contains(where: { $0.id == old.id }) && old.id != item.id }
+        guard let stored = items.first else { return item }
+        let removed = Self.removed(from: before, to: items)
         cleanupImages(for: removed)
+        for old in removed where old.hasSameContent(as: stored) { onReplace?(old, stored) }
         scheduleSave()
         onChange?()
+        return stored
     }
 
     /// 通用局部更新（OCR、Secret、片段标记等），只保存一次
@@ -136,8 +174,7 @@ public final class HistoryRepository: ObservableObject {
         items.removeAll { $0.id == item.id }
         if let name = item.imageFileName { imageStore.delete(fileName: name) }
         if let name = item.pdfFileName { imageStore.delete(fileName: name) }
-        if !item.secret { tombstones.insert(item.fingerprint) }
-        saveTombstones()
+        addTombstones(for: [item])
         scheduleSave()
         onChange?()
     }
@@ -145,14 +182,17 @@ public final class HistoryRepository: ObservableObject {
     /// 合并其它设备同步来的条目，返回新合入的条数
     @discardableResult
     public func mergeSynced(_ remote: [ClipItem], remoteTombstones: Set<String> = []) -> Int {
-        let mergedTombstones = tombstones.union(remoteTombstones)
-        if mergedTombstones != tombstones {
-            tombstones = mergedTombstones
-            saveTombstones()
+        var learned = false
+        for key in remoteTombstones where tombstoneEntries[TombstoneKey.compute(key)] == nil {
+            // 旧版本设备同步过来的还是明文指纹，收到即转成哈希
+            tombstoneEntries[TombstoneKey.compute(key)] = Date()
+            learned = true
         }
-        let result = SyncMerge.merge(local: items, remote: remote, tombstones: tombstones, limit: policy.limit)
+        if learned { pruneTombstones(); saveTombstones() }
+        let result = SyncMerge.merge(local: items, remote: remote, tombstones: tombstones,
+                                     limit: policy.limit, cutoff: policy.retentionCutoff())
         guard result.items != items else { return 0 }
-        let removed = items.filter { old in !result.items.contains(where: { $0.id == old.id }) }
+        let removed = Self.removed(from: items, to: result.items)
         cleanupImages(for: removed)
         items = result.items
         scheduleSave()
@@ -167,12 +207,33 @@ public final class HistoryRepository: ObservableObject {
     }
 
     public func removeAll() {
-        for item in items { tombstones.insert(item.fingerprint) }
+        addTombstones(for: items)
         items.removeAll()
         imageStore.deleteAll()
-        saveTombstones()
         scheduleSave()
         onChange?()
+    }
+
+    // MARK: - 墓碑
+
+    /// 给删掉的卡片记墓碑。Secret 卡片不参与同步，不需要墓碑，
+    /// 更不能让它的内容（哪怕只是指纹）进入任何会落盘、会上云的文件。
+    private func addTombstones(for removed: [ClipItem]) {
+        let now = Date()
+        for item in removed where !item.secret { tombstoneEntries[item.tombstoneKey] = now }
+        pruneTombstones(now: now)
+        saveTombstones()
+    }
+
+    /// 墓碑只保留一段时间（足够所有设备同步到这次删除），且有上限，超出后先丢最旧的
+    func pruneTombstones(now: Date = Date()) {
+        var kept = tombstoneEntries.filter { now.timeIntervalSince($0.value) < Tombstone.lifetime }
+        if kept.count > Tombstone.capacity {
+            let newest = kept.sorted { $0.value > $1.value }.prefix(Tombstone.capacity)
+            kept = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
+        guard kept.count != tombstoneEntries.count else { return }
+        tombstoneEntries = kept
     }
 
     // MARK: - 动作卡片
@@ -196,24 +257,34 @@ public final class HistoryRepository: ObservableObject {
 
     // MARK: - 落盘
 
-    /// 立即写盘（退出前调用）
+    /// 立即写盘（退出前调用）。排队中的去抖保存作废，由这次写入负责
     public func flush() {
         pendingSave?.cancel(); pendingSave = nil
         pendingActionSave?.cancel(); pendingActionSave = nil
-        let snapshot = items
-        let actionSnapshot = actionCards
+        historySnapshot.set(items)
+        actionSnapshot.set(actionCards)
         let store = self.store
         let actionStore = self.actionStore
-        DispatchQueue.global(qos: .utility).sync {
-            do { try store.save(snapshot) } catch {
+        let history = historySnapshot
+        let actions = actionSnapshot
+        saveQueue.sync {
+            do { try store.save(history.get()) } catch {
                 Log.storage.error("保存历史失败: \(error.localizedDescription, privacy: .public)")
             }
             if let actionStore {
-                do { try actionStore.save(actionSnapshot) } catch {
+                do { try actionStore.save(actions.get()) } catch {
                     Log.storage.error("保存动作卡片失败: \(error.localizedDescription, privacy: .public)")
                 }
             }
         }
+    }
+
+    /// `old` 里有、`new` 里没有的卡片：被淘汰、删掉或被同内容新卡片取代的那些。
+    /// 先把新列表的 id 放进集合再求差，整段历史各走一遍即可。
+    /// （之前是逐张在新列表里线性查找，历史攒到一两千张时每复制一次都要做上百万次比较。）
+    nonisolated static func removed(from old: [ClipItem], to new: [ClipItem]) -> [ClipItem] {
+        let kept = Set(new.map(\.id))
+        return old.filter { !kept.contains($0.id) }
     }
 
     private func cleanupImages(for removed: [ClipItem]) {
@@ -230,37 +301,59 @@ public final class HistoryRepository: ObservableObject {
 
     private func saveTombstones() {
         guard let tombstoneStore else { return }
-        let snapshot = tombstones
-        DispatchQueue.global(qos: .utility).async {
+        let snapshot = tombstoneEntries.map { Tombstone(key: $0.key, deletedAt: $0.value) }
+        saveQueue.async {
             do { try tombstoneStore.save(snapshot) } catch {
                 Log.storage.error("保存删除记录失败: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
 
+    /// 去抖保存。闭包里不直接捕获数组：每次只替换快照盒子里的引用，
+    /// 排队中的旧快照立刻释放——连续快速写入（导入、agent 批量创建）时不会同时攒着几百份完整历史
     private func scheduleSave() {
         pendingSave?.cancel()
-        let snapshot = items
+        historySnapshot.set(items)
         let store = self.store
+        let snapshot = historySnapshot
         let work = DispatchWorkItem {
-            do { try store.save(snapshot) } catch {
+            do { try store.save(snapshot.get()) } catch {
                 Log.storage.error("保存历史失败: \(error.localizedDescription, privacy: .public)")
             }
         }
         pendingSave = work
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + saveDelay, execute: work)
+        saveQueue.asyncAfter(deadline: .now() + saveDelay, execute: work)
     }
 
     private func scheduleActionSave() {
         guard let actionStore else { return }
         pendingActionSave?.cancel()
-        let snapshot = actionCards
+        actionSnapshot.set(actionCards)
+        let snapshot = actionSnapshot
         let work = DispatchWorkItem {
-            do { try actionStore.save(snapshot) } catch {
+            do { try actionStore.save(snapshot.get()) } catch {
                 Log.storage.error("保存动作卡片失败: \(error.localizedDescription, privacy: .public)")
             }
         }
         pendingActionSave = work
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + saveDelay, execute: work)
+        saveQueue.asyncAfter(deadline: .now() + saveDelay, execute: work)
+    }
+}
+
+/// 给后台写盘用的最新快照。去抖期间反复更新，写盘那一刻取到的总是最后一份
+private final class SnapshotBox<Item>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Item] = []
+
+    func set(_ items: [Item]) {
+        lock.lock()
+        self.items = items
+        lock.unlock()
+    }
+
+    func get() -> [Item] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
     }
 }

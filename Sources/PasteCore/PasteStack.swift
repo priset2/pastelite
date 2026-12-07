@@ -3,7 +3,7 @@ import Foundation
 /// 粘贴栈里的一个位置：只记录卡片 id 与加入时间，卡片内容仍以历史仓库为准。
 /// 好处是删掉的历史不会在栈里留下幽灵，栈文件也很小。
 public struct StackEntry: Identifiable, Hashable, Codable, Sendable {
-    public let clipID: UUID
+    public var clipID: UUID
     public var addedAt: Date
 
     public var id: UUID { clipID }
@@ -114,6 +114,14 @@ public struct PasteStack: Equatable, Codable, Sendable {
     public mutating func popFirst() -> UUID? {
         guard !entries.isEmpty else { return nil }
         return entries.removeFirst().clipID
+    }
+
+    /// 把队列里的一张卡片换成另一张，位置和加入时间都不变。
+    /// 用于卡片被重新复制的同内容卡片取代（id 变了）的情况。
+    public mutating func relink(from oldID: UUID, to newID: UUID) {
+        guard oldID != newID,
+              let index = entries.firstIndex(where: { $0.clipID == oldID }) else { return }
+        entries[index].clipID = newID
     }
 
     /// 把队首放回去（粘贴失败时还原），已在栈里则忽略

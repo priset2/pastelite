@@ -70,11 +70,43 @@ struct PasteLatestIntent: AppIntent {
 }
 
 @available(macOS 14.0, *)
+struct SetRecordingIntent: AppIntent {
+    static var title: LocalizedStringResource = "暂停或恢复记录"
+    static var description = IntentDescription("暂停期间复制的内容不会进入 PasteLite 历史；重启应用后总是恢复记录")
+    static var openAppWhenRun = false
+
+    @Parameter(title: "暂停", default: true)
+    var paused: Bool
+
+    init() {}
+    init(paused: Bool) { self.paused = paused }
+
+    /// 返回当前是否处于暂停状态
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        let nowPaused = await MainActor.run {
+            (NSApp.delegate as? AppDelegate)?.setRecording(paused: paused) ?? false
+        }
+        return .result(value: nowPaused)
+    }
+}
+
+@available(macOS 14.0, *)
 struct PasteLiteShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: OpenPasteLiteIntent(), phrases: ["打开 \(.applicationName)", "显示 \(.applicationName) 剪贴板"])
-        AppShortcut(intent: SearchPasteLiteIntent(), phrases: ["在 \(.applicationName) 里搜索"])
-        AppShortcut(intent: AddTextToPasteLiteIntent(), phrases: ["存入 \(.applicationName)"])
-        AppShortcut(intent: PasteLatestIntent(), phrases: ["粘贴 \(.applicationName) 最新内容"])
+        AppShortcut(intent: OpenPasteLiteIntent(),
+                    phrases: ["打开 \(.applicationName)", "显示 \(.applicationName) 剪贴板"],
+                    shortTitle: "打开 PasteLite", systemImageName: "clipboard")
+        AppShortcut(intent: SearchPasteLiteIntent(),
+                    phrases: ["在 \(.applicationName) 里搜索"],
+                    shortTitle: "搜索 PasteLite", systemImageName: "magnifyingglass")
+        AppShortcut(intent: AddTextToPasteLiteIntent(),
+                    phrases: ["存入 \(.applicationName)"],
+                    shortTitle: "存入 PasteLite", systemImageName: "plus.square.on.square")
+        AppShortcut(intent: PasteLatestIntent(),
+                    phrases: ["粘贴 \(.applicationName) 最新内容"],
+                    shortTitle: "粘贴最新卡片", systemImageName: "doc.on.clipboard")
+        AppShortcut(intent: SetRecordingIntent(),
+                    phrases: ["暂停 \(.applicationName) 记录"],
+                    shortTitle: "暂停或恢复记录", systemImageName: "pause.circle")
     }
 }

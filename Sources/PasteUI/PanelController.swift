@@ -71,6 +71,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
         viewModel.onClose = { [weak self] in self?.hide() }
         viewModel.onPaste = { [weak self] item, plainText in self?.paste(item, plainText: plainText) }
+        viewModel.onPasteFile = { [weak self] item in self?.pasteFile(item) }
         viewModel.onError = { [weak self] error in self?.showError(error) }
     }
 
@@ -161,6 +162,26 @@ public final class PanelController: NSObject, NSWindowDelegate {
                 self?.viewModel.pasteSucceeded()
             } catch {
                 // 粘贴栈弹出的队首在失败时放回去，避免"按了 ⌘↩ 却丢一张"
+                self?.viewModel.handlePasteFailure(error)
+            }
+        }
+    }
+
+    /// 「粘贴为文件」：剪贴板里放的是一个文件承诺，再向目标应用发送 ⌘V。
+    /// 访达、邮件等收到的是 PasteLite-时间戳.png / .txt；文件在对方取用时才真正写出来
+    private func pasteFile(_ item: ClipItem) {
+        let target = previousApp
+        guard pasteService.writeFile(item) else {
+            viewModel.notify("这张卡片暂时不能以文件形式粘贴")
+            return
+        }
+        hide(animated: false)
+        let service = pasteService
+        Task { [weak self] in
+            do {
+                try await service.paste(into: target)
+                self?.viewModel.pasteSucceeded()
+            } catch {
                 self?.viewModel.handlePasteFailure(error)
             }
         }

@@ -304,11 +304,16 @@ private struct StackRowView: View {
     @ViewBuilder
     private var thumbnail: some View {
         Group {
-            if row.item.kind == .image, let name = row.item.imageFileName,
+            // Secret 卡片不显示缩略图：队列浮窗是明文可见的，图片本身就是内容
+            if !row.item.secret, row.item.kind == .image, let name = row.item.imageFileName,
                let image = ThumbnailProvider.shared.thumbnail(fileName: name, maxPixel: 80) {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+            } else if row.item.secret {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
             } else {
                 Image(systemName: Palette.symbol(for: row.item.kind))
                     .font(.system(size: 11, weight: .medium))

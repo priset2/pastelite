@@ -99,9 +99,8 @@ public final class PowerModule: ActionModule, ActionStateProviding, @unchecked S
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
-        var arguments = ["-dims", "-w", "\(ProcessInfo.processInfo.processIdentifier)"]
-        if let seconds = Int(choice) { arguments += ["-t", "\(seconds)"] }
-        process.arguments = arguments
+        process.arguments = Self.caffeinateArguments(for: choice,
+                                                     processID: ProcessInfo.processInfo.processIdentifier)
         process.standardOutput = Pipe()
         process.standardError = Pipe()
         do {
@@ -113,6 +112,14 @@ public final class PowerModule: ActionModule, ActionStateProviding, @unchecked S
         caffeinate = process
         currentChoice = choice
         lock.unlock()
+    }
+
+    /// caffeinate 的参数。选项值是分钟，而 caffeinate -t 收的是秒；
+    /// 「不限时」不带 -t，由 -w 盯着本进程，PasteLite 退出时自动结束。
+    static func caffeinateArguments(for choice: String, processID: Int32) -> [String] {
+        var arguments = ["-dims", "-w", "\(processID)"]
+        if let minutes = Int(choice) { arguments += ["-t", "\(minutes * 60)"] }
+        return arguments
     }
 
     private func stopCaffeinate() {

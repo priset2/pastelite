@@ -23,11 +23,18 @@ public final class StatsViewModel: ObservableObject {
     }
 
     @Published public var range: Range = .fortnight {
-        didSet { objectWillChange.send() }
+        didSet { if range != oldValue { recompute() } }
     }
 
+    /// 当前范围下的统计。历史变化或切换范围时才重算——
+    /// 以前每次重绘都要把整段历史折算一遍，还要从磁盘读一次 categories.json
+    @Published public private(set) var stats: UsageStats
+    /// 图片与 PDF 的磁盘占用（字节），跟着统计一起更新
+    @Published public private(set) var mediaBytes: Int64 = 0
+
     public let repository: HistoryRepository
-    private let registry: ModuleRegistry
+    private let actionTitles: [String: String]
+    private var categoryNames: [String: String] = [:]
     private let categoryStore: CategoryStore
     private let imageDirectory: URL
     private var cancellables = Set<AnyCancellable>()
@@ -35,28 +42,48 @@ public final class StatsViewModel: ObservableObject {
     public init(repository: HistoryRepository, registry: ModuleRegistry,
                 categoryStore: CategoryStore, imageDirectory: URL) {
         self.repository = repository
-        self.registry = registry
         self.categoryStore = categoryStore
         self.imageDirectory = imageDirectory
+        actionTitles = Dictionary(uniqueKeysWithValues: registry.definitions.map { ($0.id, $0.title) })
+        categoryNames = Dictionary(uniqueKeysWithValues: categoryStore.load().map { ($0.id, $0.name) })
+        // 此时 range 还没初始化，不能读它；默认范围就是 .fortnight
+        stats = UsageStats.compute(items: repository.items, actionCards: repository.actionCards,
+                                   categoryNames: categoryNames, actionTitles: actionTitles,
+                                   dayWindow: Range.fortnight.rawValue)
         repository.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        // $items 在 willSet 发值，但发出来的已经是新数组；挪到下一轮主线程再读仓库
+        repository.$items
+            .combineLatest(repository.$actionCards)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] items, cards in
+                guard let self else { return }
+                let next = UsageStats.compute(items: items, actionCards: cards,
+                                              categoryNames: self.categoryNames,
+                                              actionTitles: self.actionTitles, dayWindow: self.range.rawValue)
+                if next != self.stats { self.stats = next }
+                let bytes = Self.mediaBytes(in: self.imageDirectory)
+                if bytes != self.mediaBytes { self.mediaBytes = bytes }
+            }
+            .store(in: &cancellables)
     }
 
-    public var stats: UsageStats {
-        let categories = Dictionary(uniqueKeysWithValues: categoryStore.load().map { ($0.id, $0.name) })
-        let titles = Dictionary(uniqueKeysWithValues: registry.definitions.map { ($0.id, $0.title) })
-        return UsageStats.compute(items: repository.items,
-                                  actionCards: repository.actionCards,
-                                  categoryNames: categories,
-                                  actionTitles: titles,
-                                  dayWindow: range.rawValue)
+    /// 打开统计窗口时调用：板块可能在别处改过，磁盘占用也重新量一次
+    public func refresh() {
+        categoryNames = Dictionary(uniqueKeysWithValues: categoryStore.load().map { ($0.id, $0.name) })
+        recompute()
     }
 
-    /// 图片与 PDF 的磁盘占用（字节）
-    public var mediaBytes: Int64 {
+    private func recompute() {
+        stats = UsageStats.compute(items: repository.items, actionCards: repository.actionCards,
+                                   categoryNames: categoryNames, actionTitles: actionTitles, dayWindow: range.rawValue)
+        mediaBytes = Self.mediaBytes(in: imageDirectory)
+    }
+
+    private static func mediaBytes(in directory: URL) -> Int64 {
         guard let files = try? FileManager.default.contentsOfDirectory(
-            at: imageDirectory, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+            at: directory, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
         return files.reduce(Int64(0)) { total, url in
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             return total + Int64(size)
@@ -393,6 +420,7 @@ public final class StatsWindowController {
 
     public func show() {
         let window = ensureWindow()
+        viewModel.refresh()
         NSApp.activate(ignoringOtherApps: true)
         ScreenTargeting.center(window, preferredName: settings.preferredScreenName)
         window.makeKeyAndOrderFront(nil)

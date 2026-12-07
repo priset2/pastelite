@@ -25,7 +25,8 @@ public final class AIChatViewModel: ObservableObject {
     /// 关闭窗口
     public var onClose: (() -> Void)?
 
-    public init(store: AISettingsStore = .shared, client: AIClient = AIClient()) {
+    public init(store: AISettingsStore = MainActor.assumeIsolated { AISettingsStore.shared },
+                client: AIClient = AIClient()) {
         self.store = store
         self.client = client
         self.configuration = store.configuration

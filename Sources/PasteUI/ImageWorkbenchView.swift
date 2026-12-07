@@ -33,6 +33,9 @@ struct ImageWorkbenchView: View {
     @State private var showOCR = false
     @State private var ocrRunning = false
     @State private var ocrText = ""
+    /// 结果浮层的标题与空结果文案：提取文字、识别二维码共用同一个浮层
+    @State private var extractionTitle = "提取文字"
+    @State private var extractionEmptyText = "没有识别到文字"
 
     var body: some View {
         VStack(spacing: 8) {
@@ -335,6 +338,7 @@ struct ImageWorkbenchView: View {
                 icon("pencil.tip.crop.circle", "标注") { beginEditing(.annotate) }
                 icon("arrow.up.left.and.arrow.down.right", "调整大小") { openResize() }
                 icon("text.viewfinder", "提取文字") { runOCR() }
+                icon("qrcode", "识别二维码") { runQRScan() }
             }
             if dirty {
                 PillButton(title: "还原", symbol: "arrow.uturn.backward") { restore() }
@@ -445,6 +449,8 @@ struct ImageWorkbenchView: View {
         showOCR = true
         ocrRunning = true
         ocrText = ""
+        extractionTitle = "提取文字"
+        extractionEmptyText = "没有识别到文字"
         Task.detached(priority: .userInitiated) {
             let text = await ImageOCR.recognize(cg)
             await MainActor.run {
@@ -454,10 +460,36 @@ struct ImageWorkbenchView: View {
         }
     }
 
+    /// 识别截图里的二维码：扫码登录、付款码截图里的链接，不用再拿手机对着屏幕扫
+    private func runQRScan() {
+        ensureFullImage()
+        guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        showOCR = true
+        ocrRunning = true
+        ocrText = ""
+        extractionTitle = "识别二维码"
+        extractionEmptyText = "没有识别到二维码"
+        Task.detached(priority: .userInitiated) {
+            let payloads = await QRCode.scan(cg)
+            await MainActor.run {
+                ocrText = payloads.joined(separator: "\n")
+                ocrRunning = false
+            }
+        }
+    }
+
+    /// 识别结果正好是一条网页链接时可以直接打开
+    private var extractedURL: URL? {
+        let trimmed = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        return url
+    }
+
     private var ocrOverlay: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("提取文字").font(.system(size: 13, weight: .semibold))
+                Text(extractionTitle).font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Button { showOCR = false } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -465,7 +497,7 @@ struct ImageWorkbenchView: View {
             if ocrRunning {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if ocrText.isEmpty {
-                Text("没有识别到文字").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(extractionEmptyText).font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer()
             } else {
                 ScrollView {
@@ -480,6 +512,9 @@ struct ImageWorkbenchView: View {
                     NSPasteboard.general.setString(ocrText, forType: .string)
                 }
                 .disabled(ocrText.isEmpty)
+                if let extractedURL {
+                    Button("打开链接") { NSWorkspace.shared.open(extractedURL) }
+                }
                 Button("存为文本卡片") {
                     onCreateText(ocrText)
                     showOCR = false

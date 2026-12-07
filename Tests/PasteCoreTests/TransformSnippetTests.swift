@@ -3,13 +3,17 @@ import Testing
 @testable import PasteCore
 
 @Suite("文本变换与片段") struct TransformSnippetTests {
-    @Test("JSON 格式化与压缩") func json() {
+    @Test("JSON 格式化与压缩") func json() throws {
         let raw = "{\"b\":2,\"a\":1}"
         let pretty = TextTransform.jsonPretty.apply(to: raw)
         #expect(pretty.contains("\n"))
-        #expect(pretty.contains("\"a\" : 1"))
+        // 只调整缩进，不改动键的先后顺序
+        #expect(pretty.contains("\"b\""))
+        let b = try #require(pretty.range(of: "\"b\""))
+        let a = try #require(pretty.range(of: "\"a\""))
+        #expect(b.lowerBound < a.lowerBound)
         let minified = TextTransform.jsonMinify.apply(to: pretty)
-        #expect(minified == "{\"a\":1,\"b\":2}")
+        #expect(minified == "{\"b\":2,\"a\":1}")
     }
 
     @Test("HTML 与空白处理") func html() {
