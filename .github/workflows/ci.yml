@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 构建与测试 · ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Apple Silicon · macOS 26
+            runner: macos-26-arm64
+          - name: Apple Silicon · macOS 15
+            runner: macos-15-arm64
+          - name: Intel · macOS 26
+            runner: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 工具链
+        run: |
+          xcode-select -p
+          swift --version
+          sw_vers -productVersion
+          uname -m
+
+      - name: 构建
+        run: swift build
+
+      - name: 测试
+        run: scripts/test.sh
+
+      - name: 打包 .app
+        run: scripts/build-app.sh
