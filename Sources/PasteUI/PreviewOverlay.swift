@@ -15,6 +15,8 @@ struct PreviewOverlay: View {
     let onDelete: () -> Void
     let onSaveText: (String) -> Void
     let onSaveImage: (Data, Int, Int) -> Void
+    let onCreateText: (String) -> Void
+    let onPolish: () -> Void
     var needsStateRead: Bool = false
     var onRequestState: () -> Void = {}
 
@@ -88,7 +90,9 @@ struct PreviewOverlay: View {
     private var content: some View {
         switch entry {
         case .clip(let item):
-            ClipPreviewContent(item: item, onSaveText: onSaveText, onSaveImage: onSaveImage)
+            ClipPreviewContent(item: item, onSaveText: onSaveText,
+                               onSaveImage: onSaveImage, onCreateText: onCreateText,
+                               onPolish: onPolish)
 
         case .actionTemplate(let def), .actionCard(_, let def):
             ActionPreviewContent(
@@ -270,7 +274,10 @@ private struct ClipPreviewContent: View {
     let item: ClipItem
     let onSaveText: (String) -> Void
     let onSaveImage: (Data, Int, Int) -> Void
+    let onCreateText: (String) -> Void
+    let onPolish: () -> Void
 
+    @State private var showTranslate = false
     @State private var editedImage: NSImage?
     @State private var isEditingText = false
     @State private var draftText = ""
@@ -317,18 +324,45 @@ private struct ClipPreviewContent: View {
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(.vertical, 4)
                 }
-                if item.kind == .text || item.kind == .link {
-                    HStack {
+                if item.kind == .text || item.kind == .link || item.kind == .richText {
+                    HStack(spacing: 8) {
                         Spacer()
                         Button {
-                            draftText = item.body
-                            isEditingText = true
+                            showTranslate = true
                         } label: {
-                            Label("编辑", systemImage: "pencil")
+                            Label("翻译", systemImage: "character.bubble")
                         }
                         .controlSize(.small)
+                        Button {
+                            onPolish()
+                        } label: {
+                            Label("AI 优化", systemImage: "wand.and.stars")
+                        }
+                        .controlSize(.small)
+                        if item.kind == .text || item.kind == .link {
+                            Button {
+                                draftText = item.body
+                                isEditingText = true
+                            } label: {
+                                Label("编辑", systemImage: "pencil")
+                            }
+                            .controlSize(.small)
+                        }
                     }
                 }
+            }
+        }
+        .sheet(isPresented: $showTranslate) {
+            if #available(macOS 15.0, *) {
+                NativeTranslateView(text: item.body) { translated in
+                    onSaveText(translated)
+                }
+            } else {
+                VStack(spacing: 12) {
+                    Text("系统翻译需要 macOS 15 或更新版本")
+                    Button("好") { showTranslate = false }
+                }
+                .padding(24)
             }
         }
     }
@@ -336,80 +370,7 @@ private struct ClipPreviewContent: View {
     // MARK: - 图片
 
     private var imageBody: some View {
-        VStack(spacing: 6) {
-            Group {
-                if let shown = editedImage {
-                    Image(nsImage: shown)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let url = imageURL, FileManager.default.fileExists(atPath: url.path) {
-                    QuickLookImageView(url: url)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            imageToolbar
-        }
-        .onChange(of: item.imageFileName) { _, _ in editedImage = nil }
-    }
-
-    private var imageToolbar: some View {
-        HStack(spacing: 6) {
-            toolbarButton("rotate.left", help: "向左旋转 90°") { rotate(clockwise: false) }
-            toolbarButton("rotate.right", help: "向右旋转 90°") { rotate(clockwise: true) }
-            toolbarButton("arrow.left.and.right", help: "水平翻转") { flip() }
-            if editedImage != nil {
-                Divider().frame(height: 14)
-                Button("还原") { editedImage = nil }
-                    .controlSize(.small)
-                Button("保存") { saveImage() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
-        .animation(Motion.quick, value: editedImage != nil)
-    }
-
-    private func toolbarButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
-                .frame(width: 22, height: 20)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
-
-    private var imageURL: URL? {
-        item.imageFileName.map { ImageStore(directory: AppPaths.images).url(for: $0) }
-    }
-
-    private func rotate(clockwise: Bool) {
-        guard let url = imageURL, let base = editedImage ?? ImageEditing.loadFullImage(at: url),
-              let next = ImageEditing.rotated(base, clockwise: clockwise) else { return }
-        editedImage = next
-    }
-
-    private func flip() {
-        guard let url = imageURL, let base = editedImage ?? ImageEditing.loadFullImage(at: url),
-              let next = ImageEditing.flippedHorizontally(base) else { return }
-        editedImage = next
-    }
-
-    private func saveImage() {
-        guard let img = editedImage,
-              let data = ImageEditing.pngData(img),
-              let size = ImageEditing.pixelSize(img) else { return }
-        onSaveImage(data, size.width, size.height)
-        editedImage = nil
+        ImageWorkbenchView(item: item, onSave: onSaveImage, onCreateText: onCreateText)
     }
 
     // MARK: - 颜色 / PDF / 文件

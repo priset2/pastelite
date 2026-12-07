@@ -28,7 +28,9 @@ public enum ScreenTargeting {
     public static func bottomCenter(size: NSSize, preferredName: String?, bottomInset: CGFloat) -> NSRect {
         let visible = screen(preferredName: preferredName).visibleFrame
         let width = min(visible.width - 32, 1480)
-        let origin = NSPoint(x: visible.midX - width / 2, y: visible.minY + bottomInset)
-        return NSRect(origin: origin, size: NSSize(width: width, height: size.height))
+        let x = min(max(visible.midX - width / 2, visible.minX + 16),
+                    visible.maxX - width - 16)
+        return NSRect(origin: NSPoint(x: x, y: visible.minY + bottomInset),
+                      size: NSSize(width: width, height: size.height))
     }
 }

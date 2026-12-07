@@ -56,3 +56,30 @@ enum ImageEditing {
         return (cg.width, cg.height)
     }
 }
+
+extension ImageEditing {
+    /// 按像素矩形裁剪（原点左上）
+    static func cropped(_ image: NSImage, to rect: CGRect) -> NSImage? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let pixels = CGRect(x: rect.origin.x, y: rect.origin.y,
+                            width: rect.width, height: rect.height).integral
+        guard let cropped = cg.cropping(to: pixels) else { return nil }
+        return NSImage(cgImage: cropped, size: NSSize(width: pixels.width, height: pixels.height))
+    }
+
+    /// 按目标像素尺寸重采样
+    static func resized(_ image: NSImage, width: Int, height: Int) -> NSImage? {
+        guard width > 0, height > 0,
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        guard let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let result = context.makeImage() else { return nil }
+        return NSImage(cgImage: result, size: NSSize(width: width, height: height))
+    }
+}

@@ -76,6 +76,8 @@ public struct PanelView: View {
                     onSaveImage: { data, width, height in
                         if case .clip(let item) = entry { viewModel.saveImage(item, pngData: data, width: width, height: height) }
                     },
+                    onCreateText: { text in viewModel.createTextCard(text) },
+                    onPolish: { if case .clip(let item) = entry { viewModel.askAI(.polish, item: item) } },
                     needsStateRead: viewModel.previewNeedsStateRead,
                     onRequestState: { viewModel.readConsentState() }
                 )

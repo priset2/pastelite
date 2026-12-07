@@ -177,10 +177,16 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 
 ## 预览与简单编辑
 
-- 图片预览用系统 `QLPreviewView`（`QuickLookImageView`）：缩放、滚动、色彩管理交给 Quick Look，不再自己缩图。预览面板里的图片在没编辑时就是 QL 视图；一旦旋转/翻转，切到内存里的编辑图，保存后 QL 重新指向新文件。
-- 图片编辑只做几何变换：左/右旋转 90°、水平翻转、还原；`ImageEditing` 用 Core Graphics 在后台按全分辨率处理，保存时编码 PNG，由 `HistoryRepository.replaceImage` 写新文件并清理旧文件（`imageWidth/Height` 同步更新）。
-- 文本编辑：`text` / `link` 卡片在预览里可「编辑」，保存写回同一条历史（链接会同步校验并更新 `urlString`）；富文本不提供纯文本编辑，避免丢格式。
-- 预览里的编辑都是「先改内存、后写历史」，取消/关闭预览不影响原卡片。
+- 图片预览用系统 `QLPreviewView`（`QuickLookImageView`）：缩放、滚动、色彩管理交给 Quick Look，不再自己缩图。没编辑时显示 QL 视图；进入裁剪/标注/缩放后切到内存里的 `NSImage`，保存后 QL 重新指向新文件。
+- 图片能力（`ImageWorkbenchView`）：
+  - 裁剪：归一化选框 + 四角手柄，按像素矩形裁；
+  - 标注：画笔 / 箭头 / 矩形，三种颜色，可撤销，保存时用 Core Graphics 烧进原分辨率位图；
+  - 调整大小：宽高输入 + 保持比例，Core Graphics 重采样；
+  - 提取文字：Vision `VNRecognizeTextRequest`（accurate，中英），结果可直接复制或存成新的文本卡片。
+- 文本：`text` / `link` 可编辑并写回同一条历史（链接同步 `urlString`）；富文本只读纯文本编辑入口，避免丢格式。
+- 翻译：系统 `Translation` 框架（macOS 15+），语言包由系统管理；失败时在面板里提示，不阻塞预览。
+- AI 优化：复用已有的 AI 对话/模板（`AIPromptTemplate.polish`），不另起一套模型配置。
+- 所有编辑都是「先改内存、后写历史」，关闭预览不影响原卡片；图片保存由 `HistoryRepository.replaceImage` 写新文件并清理旧文件。
 
 ## 纸片材质（拟物化）
 

@@ -31,6 +31,32 @@ import Testing
         #expect(ImageEditing.pixelSize(rotated!)?.height == 4)
     }
 
+    @Test("裁剪后尺寸等于选区") func crop() {
+        let image = makeImage(width: 4, height: 4)
+        let cropped = ImageEditing.cropped(image, to: CGRect(x: 1, y: 1, width: 2, height: 2))
+        #expect(cropped != nil)
+        #expect(ImageEditing.pixelSize(cropped!)?.width == 2)
+        #expect(ImageEditing.pixelSize(cropped!)?.height == 2)
+    }
+
+    @Test("调整大小按目标像素重采样") func resize() {
+        let image = makeImage(width: 4, height: 2)
+        let resized = ImageEditing.resized(image, width: 8, height: 4)
+        #expect(ImageEditing.pixelSize(resized!)?.width == 8)
+        #expect(ImageEditing.pixelSize(resized!)?.height == 4)
+    }
+
+    @Test("标注烧进图片后尺寸不变") func renderAnnotations() {
+        let image = makeImage(width: 40, height: 20)
+        let annotation = ImageAnnotation(kind: .arrow,
+                                         points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.9, y: 0.9)],
+                                         color: .red)
+        let rendered = ImageWorkbenchView.render(image, annotations: [annotation])
+        #expect(rendered != nil)
+        #expect(ImageEditing.pixelSize(rendered!)?.width == 40)
+        #expect(ImageEditing.pngData(rendered!) != nil)
+    }
+
     @Test("水平翻转保持尺寸并可导出 PNG") func flipAndExport() {
         let image = makeImage(width: 4, height: 2)
         let flipped = ImageEditing.flippedHorizontally(image)

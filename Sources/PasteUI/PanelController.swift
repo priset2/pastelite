@@ -58,13 +58,26 @@ public final class PanelController: NSObject, NSWindowDelegate {
         hosting.sizingOptions = []
         panel.contentView = hosting
 
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.panel.isVisible else { return }
+                self.layoutPanel()
+            }
+        }
+
         viewModel.onClose = { [weak self] in self?.hide() }
         viewModel.onPaste = { [weak self] item, plainText in self?.paste(item, plainText: plainText) }
         viewModel.onError = { [weak self] error in self?.showError(error) }
     }
 
+    private var screenObserver: NSObjectProtocol?
+
     deinit {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
     }
 
     // MARK: - 显示 / 隐藏

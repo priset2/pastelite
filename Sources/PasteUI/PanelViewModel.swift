@@ -328,6 +328,17 @@ public final class PanelViewModel: ObservableObject {
         showNotice("已保存")
     }
 
+    /// OCR / 摘录出来的文字：存成一条新的文本卡片
+    public func createTextCard(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            showNotice("没有可保存的文字")
+            return
+        }
+        repository.add(ClipItem(kind: .text, text: trimmed))
+        showNotice("已存为文本卡片")
+    }
+
     /// 图片编辑保存：旋转/翻转后的 PNG 写回同一条历史
     public func saveImage(_ item: ClipItem, pngData: Data, width: Int, height: Int) {
         do {
