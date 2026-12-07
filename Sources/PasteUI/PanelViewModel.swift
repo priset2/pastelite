@@ -339,6 +339,39 @@ public final class PanelViewModel: ObservableObject {
         showNotice("已存为文本卡片")
     }
 
+    /// 把文本里的链接拆成独立链接卡：链接去掉后还剩正文就写回原卡，否则删掉原卡
+    public func splitLinks(_ item: ClipItem) {
+        guard item.kind == .text else { return }
+        let extraction = URLMiner.extract(from: item.body)
+        guard extraction.hasLinks else {
+            showNotice("没有识别到链接")
+            return
+        }
+
+        let links = extraction.urls.enumerated().map { offset, url in
+            ClipItem(
+                createdAt: Date().addingTimeInterval(Double(offset) * 0.001),
+                kind: .link,
+                text: url.absoluteString,
+                urlString: url.absoluteString,
+                sourceBundleID: item.sourceBundleID,
+                sourceName: item.sourceName,
+                categoryIDs: item.categoryIDs
+            )
+        }
+
+        if extraction.residual.isEmpty {
+            repository.remove(item)
+        } else if extraction.residual != item.body {
+            repository.updateText(item.id, text: extraction.residual)
+        }
+        // 倒序加入，第一张卡对应原文第一个链接
+        for link in links.reversed() { repository.add(link) }
+
+        if previewEntry?.id == CardEntry.clip(item).id { closePreview() }
+        showNotice("已拆出 \(links.count) 个链接")
+    }
+
     /// 图片编辑保存：旋转/翻转后的 PNG 写回同一条历史
     public func saveImage(_ item: ClipItem, pngData: Data, width: Int, height: Int) {
         do {

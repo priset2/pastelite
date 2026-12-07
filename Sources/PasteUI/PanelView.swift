@@ -78,6 +78,7 @@ public struct PanelView: View {
                     },
                     onCreateText: { text in viewModel.createTextCard(text) },
                     onPolish: { if case .clip(let item) = entry { viewModel.askAI(.polish, item: item) } },
+                    onSplitLinks: { if case .clip(let item) = entry { viewModel.splitLinks(item) } },
                     needsStateRead: viewModel.previewNeedsStateRead,
                     onRequestState: { viewModel.readConsentState() }
                 )

@@ -221,9 +221,10 @@ public final class ICloudSyncService: ObservableObject {
             let isDirectory = (try? file.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
             if isDirectory || file.pathExtension.lowercased() == "json" { continue }
             guard let payload = payload(for: file) else { continue }
-            guard let item = try? factory.makeItem(from: payload, sourceBundleID: nil, sourceName: "iCloud 收件箱") else { continue }
-            repository.add(item)
-            imported += 1
+            guard let items = try? factory.makeItems(from: payload, sourceBundleID: nil, sourceName: "iCloud 收件箱"),
+                  !items.isEmpty else { continue }
+            for item in items.reversed() { repository.add(item) }
+            imported += items.count
             let done = inbox.appendingPathComponent("done", isDirectory: true)
             try? FileManager.default.createDirectory(at: done, withIntermediateDirectories: true)
             var target = done.appendingPathComponent(file.lastPathComponent)

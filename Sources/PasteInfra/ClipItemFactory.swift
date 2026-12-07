@@ -10,6 +10,30 @@ public struct ClipItemFactory: Sendable {
         self.imageStore = imageStore
     }
 
+    /// 生成条目。复制的是一串纯链接（换行 / 逗号 / 竖线分隔）时，自动拆成多张链接卡。
+    /// 返回顺序与原文一致。
+    public func makeItems(
+        from payload: ClipPayload,
+        sourceBundleID: String?,
+        sourceName: String?,
+        now: Date = Date()
+    ) throws -> [ClipItem] {
+        if case .text(let text) = payload {
+            let extraction = URLMiner.extract(from: text)
+            if extraction.isLinkList {
+                return extraction.urls.map { url in
+                    ClipItem(
+                        createdAt: now, kind: .link,
+                        text: url.absoluteString, urlString: url.absoluteString,
+                        sourceBundleID: sourceBundleID, sourceName: sourceName
+                    )
+                }
+            }
+        }
+        return [try makeItem(from: payload, sourceBundleID: sourceBundleID,
+                             sourceName: sourceName, now: now)]
+    }
+
     public func makeItem(
         from payload: ClipPayload,
         sourceBundleID: String?,

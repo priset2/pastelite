@@ -348,3 +348,36 @@ private func makePNG(width: Int = 8, height: Int = 6) -> Data {
         #expect(service.importInbox() == 0)
     }
 }
+
+@Suite("链接列表自动拆分", .serialized) struct LinkListCaptureTests {
+    @Test("纯链接列表拆成多条链接卡并保持顺序") func splitList() throws {
+        let factory = ClipItemFactory(imageStore: ImageStore(directory: makeTempDir()))
+        let items = try factory.makeItems(
+            from: .text("https://a.com/1\nhttps://b.com/2\n"),
+            sourceBundleID: "com.apple.Safari", sourceName: "Safari"
+        )
+        #expect(items.count == 2)
+        #expect(items.allSatisfy { $0.kind == .link })
+        #expect(items.map(\.urlString) == ["https://a.com/1", "https://b.com/2"])
+        #expect(items.allSatisfy { $0.sourceName == "Safari" })
+    }
+
+    @Test("夹在正文里的链接保持原文") func proseStaysText() throws {
+        let factory = ClipItemFactory(imageStore: ImageStore(directory: makeTempDir()))
+        let items = try factory.makeItems(
+            from: .text("看这个 https://a.com 很好"),
+            sourceBundleID: nil, sourceName: nil
+        )
+        #expect(items.count == 1)
+        #expect(items[0].kind == .text)
+        #expect(items[0].text == "看这个 https://a.com 很好")
+    }
+
+    @Test("单条链接仍是一张卡") func singleLink() throws {
+        let factory = ClipItemFactory(imageStore: ImageStore(directory: makeTempDir()))
+        let items = try factory.makeItems(from: .text("https://a.com"),
+                                          sourceBundleID: nil, sourceName: nil)
+        #expect(items.count == 1)
+        #expect(items[0].kind == .link)
+    }
+}

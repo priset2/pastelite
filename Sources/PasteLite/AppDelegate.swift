@@ -137,10 +137,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func capture(_ payload: ClipPayload, bundleID: String?, name: String?) {
         guard !container.settings.isExcluded(bundleID: bundleID) else { return }
         do {
-            var item = try container.factory.makeItem(from: payload, sourceBundleID: bundleID, sourceName: name)
-            // 复制时规则：例如从豆包复制的内容自动归入「豆包」分类
-            item = RuleEngine.applyCapture(item, bundleID: bundleID, appName: name, rules: container.ruleStore.rules)
-            container.repository.add(item)
+            let items = try container.factory.makeItems(from: payload, sourceBundleID: bundleID, sourceName: name)
+            // 倒序加入：先加最后一条，最终第一张卡对应原文第一条链接
+            for var item in items.reversed() {
+                // 复制时规则：例如从豆包复制的内容自动归入「豆包」分类
+                item = RuleEngine.applyCapture(item, bundleID: bundleID, appName: name, rules: container.ruleStore.rules)
+                container.repository.add(item)
+            }
         } catch {
             Log.clipboard.error("保存条目失败: \(error.localizedDescription, privacy: .public)")
         }

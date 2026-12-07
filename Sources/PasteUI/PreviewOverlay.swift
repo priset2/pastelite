@@ -17,6 +17,7 @@ struct PreviewOverlay: View {
     let onSaveImage: (Data, Int, Int) -> Void
     let onCreateText: (String) -> Void
     let onPolish: () -> Void
+    let onSplitLinks: () -> Void
     var needsStateRead: Bool = false
     var onRequestState: () -> Void = {}
 
@@ -50,7 +51,8 @@ struct PreviewOverlay: View {
         guard case .clip(let item) = entry else { return 234 }
         switch item.kind {
         case .image, .pdf, .color: return 300
-        case .text: return 300
+        case .text: return 310
+        case .link: return 360
         case .richText: return 260
         case .file: return 240
         default: return 210
@@ -92,7 +94,8 @@ struct PreviewOverlay: View {
         case .clip(let item):
             ClipPreviewContent(item: item, onSaveText: onSaveText,
                                onSaveImage: onSaveImage, onCreateText: onCreateText,
-                               onPolish: onPolish)
+                               onPolish: onPolish, onSplitLinks: onSplitLinks,
+                               onCopy: onCopy)
 
         case .actionTemplate(let def), .actionCard(_, let def):
             ActionPreviewContent(
@@ -276,6 +279,8 @@ private struct ClipPreviewContent: View {
     let onSaveImage: (Data, Int, Int) -> Void
     let onCreateText: (String) -> Void
     let onPolish: () -> Void
+    let onSplitLinks: () -> Void
+    let onCopy: () -> Void
 
     @State private var showTranslate = false
     @State private var editedImage: NSImage?
@@ -288,6 +293,7 @@ private struct ClipPreviewContent: View {
         case .color: colorBody
         case .pdf: pdfBody
         case .file: fileBody
+        case .link: linkBody
         default: textBody
         }
     }
@@ -297,25 +303,7 @@ private struct ClipPreviewContent: View {
     private var textBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isEditingText {
-                TextEditor(text: $draftText)
-                    .font(.system(size: 15))
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color(nsColor: .textBackgroundColor).opacity(0.6))
-                    )
-                HStack {
-                    Text("编辑会写回这条历史")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("取消") { isEditingText = false }
-                    Button("保存") {
-                        onSaveText(draftText)
-                        isEditingText = false
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+                textEditor
             } else {
                 ScrollView([.vertical]) {
                     Text(item.body)
@@ -324,9 +312,18 @@ private struct ClipPreviewContent: View {
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(.vertical, 4)
                 }
-                if item.kind == .text || item.kind == .link || item.kind == .richText {
+                if item.kind == .text, linkExtraction.hasLinks {
+                    linkChips(linkExtraction)
+                }
+                if item.kind == .text || item.kind == .richText {
                     HStack(spacing: 8) {
                         Spacer()
+                        if item.kind == .text, linkExtraction.hasLinks {
+                            Button(linkExtraction.urls.count > 1 ? "拆为链接卡片" : "提取链接") {
+                                onSplitLinks()
+                            }
+                            .controlSize(.small)
+                        }
                         Button {
                             showTranslate = true
                         } label: {
@@ -339,7 +336,7 @@ private struct ClipPreviewContent: View {
                             Label("AI 优化", systemImage: "wand.and.stars")
                         }
                         .controlSize(.small)
-                        if item.kind == .text || item.kind == .link {
+                        if item.kind == .text {
                             Button {
                                 draftText = item.body
                                 isEditingText = true
@@ -364,6 +361,79 @@ private struct ClipPreviewContent: View {
                 }
                 .padding(24)
             }
+        }
+    }
+
+    // MARK: - 链接
+
+    private var linkBody: some View {
+        Group {
+            if isEditingText {
+                textEditor
+            } else {
+                LinkPreviewBody(item: item, onCopy: onCopy) {
+                    draftText = item.body
+                    isEditingText = true
+                }
+            }
+        }
+    }
+
+    /// 编辑区：文本和链接共用
+    private var textEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextEditor(text: $draftText)
+                .font(.system(size: 15))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.6))
+                )
+            HStack {
+                Text("编辑会写回这条历史")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Spacer()
+                Button("取消") { isEditingText = false }
+                Button("保存") {
+                    onSaveText(draftText)
+                    isEditingText = false
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private var linkExtraction: LinkExtraction {
+        URLMiner.extract(from: item.body)
+    }
+
+    /// 正文里识别到的链接：点域名直接打开，一键拆成独立链接卡
+    private func linkChips(_ extraction: LinkExtraction) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "link")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            ForEach(Array(extraction.urls.prefix(3)), id: \.absoluteString) { url in
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Text(url.host ?? url.absoluteString)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+                .help(url.absoluteString)
+            }
+            if extraction.urls.count > 3 {
+                Text("+\(extraction.urls.count - 3)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
         }
     }
 

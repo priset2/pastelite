@@ -232,3 +232,36 @@ import Testing
         #expect(decoded.richTextData == item.richTextData && decoded.htmlData == item.htmlData)
     }
 }
+
+@Suite("URL 拆分") struct URLMinerTests {
+    @Test("换行分隔的纯链接列表") func newlineList() {
+        let result = URLMiner.extract(from: "https://a.com/x\nhttps://b.com/y\n")
+        #expect(result.urls.map(\.absoluteString) == ["https://a.com/x", "https://b.com/y"])
+        #expect(result.isLinkList)
+        #expect(result.residual.isEmpty)
+    }
+
+    @Test("逗号和竖线分隔也算链接列表") func punctuationList() {
+        #expect(URLMiner.isLinkList("https://a.com, https://b.com"))
+        #expect(URLMiner.isLinkList("https://a.com | https://b.com"))
+    }
+
+    @Test("正文里的链接不拆列表，但能取出剩余文字") func prose() {
+        let result = URLMiner.extract(from: "看这个 https://a.com/x 很好")
+        #expect(result.urls.count == 1)
+        #expect(!result.isLinkList)
+        #expect(result.residual == "看这个 很好")
+    }
+
+    @Test("重复链接只保留一次") func dedupe() {
+        let result = URLMiner.extract(from: "https://a.com\nhttps://a.com")
+        #expect(result.urls.count == 1)
+        #expect(!result.isLinkList)
+    }
+
+    @Test("没有链接") func none() {
+        let result = URLMiner.extract(from: "只是一段普通文本")
+        #expect(result.urls.isEmpty)
+        #expect(result.residual == "只是一段普通文本")
+    }
+}

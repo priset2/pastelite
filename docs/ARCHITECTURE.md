@@ -175,6 +175,14 @@ inbox/                  iPhone「快捷指令」投递箱，导入后移入 done
 - 执行点只有两处：`AppDelegate.capture` 进来时改写条目，`PanelController.paste` 出去时决定 `plainText` 与 trim。规则只影响这两个方向，不侵入仓库、同步和 Agent 接口。
 - `PasteUI/RulesSettingsView.swift`：设置 → 规则，列表 + 编辑 sheet；分类在 sheet 内可直接新建，并通知面板刷新胶囊条。
 
+## 链接预览与拆分
+
+- 链接卡预览用系统 `LinkPresentation`：`LPMetadataProvider` 抓标题 / 站点图标 / 摘要 / 题图，`LPLinkView` 负责排版，不自己解析 HTML。
+- 元数据按 URL 在内存里缓存（`LinkPreviewStore`），同一会话只抓一次；失败显示站点名与「重试」，不阻塞链接本身的使用。
+- 链接卡保留完整 URL、「打开」「复制链接」「编辑」；编辑后写回同一条历史。
+- `URLMiner` 用 `NSDataDetector` 找 http/https/ftp 链接：纯链接列表（换行 / 逗号 / 竖线分隔）在采集时自动拆成多张链接卡，顺序与原文一致；正文里夹着链接时不拆原文，只在预览里给出域名胶囊和「提取链接」。
+- 提取时链接从正文里移除，剩余文字写回原卡；如果整段都是链接就删掉原卡。来源应用与分类会复制到新链接卡。
+
 ## 预览与简单编辑
 
 - 图片预览用系统 `QLPreviewView`（`QuickLookImageView`）：缩放、滚动、色彩管理交给 Quick Look，不再自己缩图。没编辑时显示 QL 视图；进入裁剪/标注/缩放后切到内存里的 `NSImage`，保存后 QL 重新指向新文件。
