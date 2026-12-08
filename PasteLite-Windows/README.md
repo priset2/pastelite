@@ -69,6 +69,14 @@ PASTELITE_DATA_DIR=/tmp/pastelite-demo dotnet run --project tools/PasteLite.Shot
 
 在 Windows 上直接 `dotnet run --project src/PasteLite.App` 调试，热键与托盘生效。
 
+## 下载
+
+[Releases](https://github.com/priset2/pastelite/releases/tag/windows-v0.1.0) 有两个包：
+
+- `PasteLite-0.1.0-win-x64.zip`：自包含，解压后双击 `PasteLite.exe` 即用。
+- `PasteLite-0.1.0-win-x64-fx.zip`：体积小，需要 .NET 8 Desktop Runtime。
+- `SHA256SUMS.txt`：`certutil -hashfile <zip> SHA256` 比对。
+
 ## 使用
 
 - `Ctrl+Shift+V` 打开面板，`Ctrl+Shift+C` 打开粘贴队列。
