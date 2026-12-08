@@ -239,6 +239,7 @@ ad-hoc 签名每次构建都会变，系统的授权记录跟着失效。建一�
 
 - 构建：`dotnet build PasteLite-Windows/src/PasteLite.App/PasteLite.App.csproj`（需要 .NET SDK 8）
 - 测试：`dotnet test PasteLite-Windows/tests/PasteLite.Core.Tests/PasteLite.Core.Tests.csproj`
+- 下载：[Releases · windows-v0.1.0](https://github.com/priset2/pastelite/releases/tag/windows-v0.1.0)（自包含包 + 依赖运行时包 + SHA256）
 - 打包：`pwsh PasteLite-Windows/scripts/publish-win.ps1`
 - 安全与隐私边界：[PasteLite-Windows/docs/SECURITY.md](PasteLite-Windows/docs/SECURITY.md)
 
