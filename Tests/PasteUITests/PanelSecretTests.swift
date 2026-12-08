@@ -226,8 +226,7 @@ private final class Gate: @unchecked Sendable {
             categoryStore: CategoryStore(directory: dir),
             stackStore: StackStore(directory: dir)
         )
-        viewModel.refreshStates()
-        await wait { viewModel.states.count >= 2 }
+        await viewModel.refreshStatesAndApply()
         #expect(viewModel.states["batch.a"]?.numberValue == 1)
         #expect(viewModel.states["batch.b"]?.numberValue == 2)
         // 同一个模块的两个动作只触发一次批量读取

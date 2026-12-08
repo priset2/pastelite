@@ -374,16 +374,32 @@ public final class PanelViewModel: ObservableObject {
         // 需要系统授权才能读状态的（如蓝牙）不在打开面板时批量询问
         let definitions = registry.definitions.filter { $0.parameter != nil && !$0.stateNeedsConsent }
         guard !definitions.isEmpty else { return }
-        stateRefreshToken &+= 1
-        let token = stateRefreshToken
-        Task { [weak self, registry] in
-            let result = await Task.detached(priority: .utility) {
-                await registry.currentValues(for: definitions)
-            }.value
-            // 面板已经收起又打开过：这一轮是旧的，丢掉
-            guard let self, !result.isEmpty, token == self.stateRefreshToken else { return }
-            self.states.merge(result) { _, new in new }
+        Task { [weak self] in
+            await self?.refreshStates(token: self?.nextStateRefreshToken() ?? 0, definitions: definitions)
         }
+    }
+
+    private func nextStateRefreshToken() -> Int {
+        stateRefreshToken &+= 1
+        return stateRefreshToken
+    }
+
+    /// 取状态并写回卡片，做完了才返回。面板打开时用的是不等它的 `refreshStates()`；
+    /// 测试里用这个，等的就是「结果写回来了」这件事本身，不靠轮询猜时间
+    public func refreshStatesAndApply() async {
+        let definitions = registry.definitions.filter { $0.parameter != nil && !$0.stateNeedsConsent }
+        guard !definitions.isEmpty else { return }
+        await refreshStates(token: nextStateRefreshToken(), definitions: definitions)
+    }
+
+    private func refreshStates(token: Int, definitions: [ActionDefinition]) async {
+        let registry = self.registry
+        let result = await Task.detached(priority: .utility) {
+            await registry.currentValues(for: definitions)
+        }.value
+        // 面板已经收起又打开过：这一轮是旧的，丢掉
+        guard !result.isEmpty, token == stateRefreshToken else { return }
+        states.merge(result) { _, new in new }
     }
 
     /// 读取需要系统授权的动作状态（仅用户主动点「读取状态」时调用，避免打开面板就弹权限）
