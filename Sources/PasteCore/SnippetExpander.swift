@@ -11,6 +11,8 @@ import Foundation
 /// | `{weekday}` | 星期 | 星期一 |
 /// | `{clipboard}` | 展开那一刻系统剪贴板里的文字 | |
 /// | `{uuid}` `{uuid:lower}` `{uuid:hex}` | 随机 UUID：大写 / 小写 / 小写无连字符 | |
+/// | `{ask:字段名}` | 粘贴前弹窗填写的空位，同名字段只问一次 | 亲爱的{ask:称呼}： |
+/// | `{cursor}` | 粘贴完成后光标停在这里 | |
 ///
 /// 日期类变量都可以跟 `:格式` 指定输出，例如 `{date:MM/dd}`、`{time:H:mm}`、`{date+7:yyyy年M月d日}`。
 /// 自定义格式按字面输出（星期、月份为英文）；不带格式时用中文习惯的默认写法。
@@ -18,15 +20,64 @@ import Foundation
 public enum SnippetExpander {
     public static let defaultLocale = Locale(identifier: "zh_CN")
 
-    public static func expand(_ template: String, clipboard: String?,
+    /// - Parameter answers: `{ask:字段}` 填好的值；没填的字段展开成空字符串
+    public static func expand(_ template: String, clipboard: String?, answers: [String: String] = [:],
                               now: Date = Date(), calendar: Calendar = .current) -> String {
+        render(template, clipboard: clipboard, answers: answers, cursorMarker: nil, now: now, calendar: calendar)
+    }
+
+    /// 片段里要填的空位，按出现顺序排列；重名的只算一次
+    public static func fields(in template: String) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for name in placeholderNames(in: template) {
+            if let label = fieldLabel(for: name), seen.insert(label).inserted { result.append(label) }
+        }
+        return result
+    }
+
+    /// 展开，并把 `{cursor}` 换算成结果文本里的字符偏移；没有 `{cursor}` 时为 nil
+    public static func expandWithCursor(_ template: String, clipboard: String?, answers: [String: String] = [:],
+                                        now: Date = Date(), calendar: Calendar = .current) -> (text: String, cursorOffset: Int?) {
+        let marker = "\u{1F}"
+        let rendered = render(template, clipboard: clipboard, answers: answers,
+                              cursorMarker: marker, now: now, calendar: calendar)
+        guard let markerRange = rendered.range(of: marker) else { return (rendered, nil) }
+        let head = String(rendered[..<markerRange.lowerBound])
+        return (head + rendered[markerRange.upperBound...], head.count)
+    }
+
+    /// `{ask:称呼}` 这类占位符的字段名；不是填空占位符返回 nil
+    static func fieldLabel(for name: String) -> String? {
+        let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
+        guard let head = parts.first?.trimmingCharacters(in: .whitespaces).lowercased(), head == "ask",
+              parts.count > 1 else { return nil }
+        let label = parts[1].trimmingCharacters(in: .whitespaces)
+        return label.isEmpty ? nil : label
+    }
+
+    private static func placeholderNames(in template: String) -> [String] {
+        var names: [String] = []
+        var cursor = template.startIndex
+        while let open = template[cursor...].firstIndex(of: "{") {
+            guard let close = template[open...].firstIndex(of: "}") else { break }
+            names.append(template[template.index(after: open)..<close].trimmingCharacters(in: .whitespaces))
+            cursor = template.index(after: close)
+        }
+        return names
+    }
+
+    private static func render(_ template: String, clipboard: String?, answers: [String: String],
+                               cursorMarker: String?, now: Date, calendar: Calendar) -> String {
         var output = ""
         var cursor = template.startIndex
         while let open = template[cursor...].firstIndex(of: "{") {
             guard let close = template[open...].firstIndex(of: "}") else { break }
             output += template[cursor..<open]
             let name = template[template.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
-            if let value = value(for: name, now: now, calendar: calendar, clipboard: clipboard) {
+            if name.lowercased() == "cursor" {
+                if let cursorMarker { output += cursorMarker }
+            } else if let value = value(for: name, now: now, calendar: calendar, clipboard: clipboard, answers: answers) {
                 output += value
             } else {
                 output += template[open...close]
@@ -39,12 +90,16 @@ public enum SnippetExpander {
 
     // MARK: - 单个变量
 
-    private static func value(for name: String, now: Date, calendar: Calendar, clipboard: String?) -> String? {
+    private static func value(for name: String, now: Date, calendar: Calendar, clipboard: String?,
+                              answers: [String: String]) -> String? {
         let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
         // `{}` 里没有变量名
         guard let first = parts.first else { return nil }
         let head = first.trimmingCharacters(in: .whitespaces)
         let format = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : nil
+
+        // 填空：没填的字段展开成空字符串，而不是把占位符原样粘出去
+        if head.lowercased() == "ask" { return format.map { answers[$0] ?? "" } }
 
         var base = head
         var dayOffset = 0

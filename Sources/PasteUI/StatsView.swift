@@ -440,6 +440,7 @@ public final class StatsWindowController {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.setContentSize(NSSize(width: 800, height: 840))
         window.minSize = NSSize(width: 740, height: 640)
+        WindowPrivacy.apply(window)
         self.window = window
         return window
     }

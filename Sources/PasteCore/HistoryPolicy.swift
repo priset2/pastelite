@@ -76,7 +76,9 @@ public struct HistoryPolicy: Sendable {
             ocrText: new.ocrText ?? existing.ocrText,
             isSecret: isSecret ? true : nil,
             isSnippet: isSnippet ? true : nil,
-            secretPayload: new.secretPayload ?? existing.secretPayload
+            secretPayload: new.secretPayload ?? existing.secretPayload,
+            useCount: new.useCount ?? existing.useCount,
+            lastUsedAt: new.lastUsedAt ?? existing.lastUsedAt
         )
     }
 }

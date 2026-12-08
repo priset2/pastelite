@@ -63,6 +63,7 @@ public final class AIChatController {
         panel.isReleasedWhenClosed = false
         panel.onEscape = { [weak self] in self?.hide() }
         panel.contentView = NSHostingView(rootView: AIChatView(viewModel: viewModel))
+        WindowPrivacy.apply(panel)
         self.panel = panel
         return panel
     }

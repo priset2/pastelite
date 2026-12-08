@@ -105,7 +105,14 @@ import SwiftUI
 struct SourceAppIcon: View {
     let item: ClipItem
     var size: CGFloat = 38
+    /// 已经取好的图标。画成位图时必须当场有图（没有「下一帧再补上」的机会），所以由调用方同步取好传进来
     @State private var icon: NSImage?
+
+    init(item: ClipItem, size: CGFloat = 38, prepared: NSImage? = nil) {
+        self.item = item
+        self.size = size
+        _icon = State(initialValue: prepared)
+    }
 
     var body: some View {
         Group {
@@ -123,7 +130,7 @@ struct SourceAppIcon: View {
         .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
         .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
         .task(id: item.sourceBundleID) {
-            icon = SourceIconProvider.shared.icon(for: item)
+            if icon == nil { icon = SourceIconProvider.shared.icon(for: item) }
         }
         .help(item.sourceName ?? "未知来源")
     }
@@ -179,12 +186,8 @@ extension View {
 enum Motion {
     /// 卡片悬停 / 选中：略带回弹，但不过冲
     static let spring = Animation.spring(response: 0.38, dampingFraction: 0.80)
-    /// 面板、预览层这类大块进出
+    /// 预览层这类大块内容进出
     static let softSpring = Animation.spring(response: 0.50, dampingFraction: 0.86)
-    /// 面板弹出：响应更快、透明度先到位，缩放/上浮随后收尾
-    static let reveal = Animation.spring(response: 0.36, dampingFraction: 0.84)
-    /// 面板收起：比入场快，但不能快到看不见
-    static let exit = Animation.spring(response: 0.22, dampingFraction: 0.95)
     /// 小控件（胶囊、开关、数值）
     static let quick = Animation.spring(response: 0.24, dampingFraction: 0.9)
     /// 胶囊选中态滑动

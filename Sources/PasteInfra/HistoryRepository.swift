@@ -14,6 +14,8 @@ public final class HistoryRepository: ObservableObject {
     @Published public private(set) var tombstoneEntries: [String: Date] = [:]
     /// 供合并与同步使用的墓碑键集合
     public var tombstones: Set<String> { Set(tombstoneEntries.keys) }
+    /// 废纸篓：删掉的卡片在本机保留 30 天，期间可以恢复。不参与同步；Secret 卡片不进废纸篓
+    @Published public private(set) var trash: [TrashEntry] = []
     /// 内容发生变化（增删合并）时回调，供同步服务去抖触发
     public var onChange: (() -> Void)?
     /// 去重时一张旧卡片被重新复制的内容取代：通知依赖卡片 id 的地方（粘贴队列）改挂到新卡片
@@ -26,19 +28,24 @@ public final class HistoryRepository: ObservableObject {
     private var policy: HistoryPolicy
     private var pendingSave: DispatchWorkItem?
     private var pendingActionSave: DispatchWorkItem?
+    private var pendingTrashSave: DispatchWorkItem?
     private let saveDelay: TimeInterval
     /// 历史、动作卡片、墓碑都写在这条串行队列上：去抖保存和 flush 不会交错，
     /// 退出时最后落盘的一定是最新内容
     private let saveQueue = DispatchQueue(label: "com.pastelite.history-save", qos: .utility)
     private let historySnapshot = SnapshotBox<ClipItem>()
     private let actionSnapshot = SnapshotBox<ActionCard>()
+    private let trashStore: JSONFileStore<TrashEntry>?
+    private let trashSnapshot = SnapshotBox<TrashEntry>()
 
+    /// - Parameter trashStore: 废纸篓落盘位置；传 nil 表示只在内存里留着（测试用）
     public init(store: HistoryPersisting, actionStore: ActionCardPersisting? = nil,
-                tombstoneStore: TombstoneStore? = nil,
+                tombstoneStore: TombstoneStore? = nil, trashStore: JSONFileStore<TrashEntry>? = nil,
                 imageStore: ImageStore, limit: Int, retentionDays: Int = 0, saveDelay: TimeInterval = 0.8) {
         self.store = store
         self.actionStore = actionStore
         self.tombstoneStore = tombstoneStore
+        self.trashStore = trashStore
         self.imageStore = imageStore
         self.policy = HistoryPolicy(limit: limit, retentionDays: retentionDays)
         self.saveDelay = saveDelay
@@ -50,6 +57,8 @@ public final class HistoryRepository: ObservableObject {
         } catch {
             Log.storage.error("加载历史失败: \(error.localizedDescription, privacy: .public)")
         }
+        // 废纸篓按删除时间从新到旧排：上限裁剪丢的是末尾，顺序得先有保证
+        if let trashStore, let stored = try? trashStore.load() { trash = stored.sorted { $0.deletedAt > $1.deletedAt } }
         if let tombstoneStore {
             if let stored = try? tombstoneStore.load() {
                 for entry in stored { tombstoneEntries[entry.key] = entry.deletedAt }
@@ -58,11 +67,15 @@ public final class HistoryRepository: ObservableObject {
             items.removeAll { tombstoneEntries[$0.tombstoneKey] != nil }
         }
         items = policy.trim(items)
+        purgeExpiredTrash()
+        trimTrash()
         // 孤儿附件只在历史非空时清理。历史为空但附件还在，多半是 history.json 损坏后被备份成了空列表；
         // 这时保留附件，用户还能从 .corrupt 备份里把内容找回来。
         // 引用集合必须同时包含图片和 PDF——两类附件放在同一个目录，漏掉任何一类都会在启动时被删光。
-        guard !items.isEmpty else { return }
-        let referenced = Set(items.compactMap(\.imageFileName) + items.compactMap(\.pdfFileName))
+        // 废纸篓里的卡片还可能被恢复，它们引用的附件同样不能删。
+        let retained = items + trash.map(\.item)
+        guard !retained.isEmpty else { return }
+        let referenced = Set(retained.compactMap(\.imageFileName) + retained.compactMap(\.pdfFileName))
         imageStore.purgeOrphans(referenced: referenced)
     }
 
@@ -82,8 +95,11 @@ public final class HistoryRepository: ObservableObject {
         applyPolicy()
     }
 
-    /// 清掉超过保留时长的卡片。应用常驻时定期调用，不必等重启。
-    public func purgeExpired() { applyPolicy() }
+    /// 清掉超过保留时长的卡片和过期的废纸篓条目。应用常驻时定期调用，不必等重启。
+    public func purgeExpired() {
+        applyPolicy()
+        purgeExpiredTrash()
+    }
 
     private func applyPolicy(now: Date = Date()) {
         let trimmed = policy.trim(items, now: now)
@@ -141,6 +157,28 @@ public final class HistoryRepository: ObservableObject {
         onChange?()
     }
 
+    /// 同一次复制分几步写进剪贴板：用后一步读到的完整内容替换刚才那张（例如先只有纯文本，随后才有富文本）。
+    /// id、复制时间和已有的标记沿用旧条目——粘贴队列、悬浮卡片这些认 id 的地方不用跟着改。
+    /// 只管文字类的卡片；图片、PDF 没有「后半截」一说
+    public func replaceContent(of itemID: UUID, with replacement: ClipItem) {
+        guard [.text, .link, .richText].contains(replacement.kind),
+              let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        var item = items[index]
+        item.kind = replacement.kind
+        item.text = replacement.text
+        item.urlString = replacement.urlString
+        item.richTextData = replacement.richTextData
+        item.htmlData = replacement.htmlData
+        item.sourceBundleID = replacement.sourceBundleID
+        item.sourceName = replacement.sourceName
+        guard item != items[index] else { return }
+        // 和 add 一样：重新复制到已删除的内容等于恢复，撤掉它的删除记录
+        if tombstoneEntries.removeValue(forKey: item.tombstoneKey) != nil { saveTombstones() }
+        items[index] = item
+        scheduleSave()
+        onChange?()
+    }
+
     /// 用编辑后的 PNG 替换图片：写新文件、删旧文件，返回更新后的条目
     @discardableResult
     public func replaceImage(_ itemID: UUID, pngData: Data, width: Int, height: Int) throws -> ClipItem? {
@@ -170,13 +208,93 @@ public final class HistoryRepository: ObservableObject {
         onChange?()
     }
 
+    /// 删除：卡片进废纸篓（30 天内可恢复），附件先留着；Secret 卡片直接删干净
     public func remove(_ item: ClipItem) {
         items.removeAll { $0.id == item.id }
-        if let name = item.imageFileName { imageStore.delete(fileName: name) }
-        if let name = item.pdfFileName { imageStore.delete(fileName: name) }
         addTombstones(for: [item])
+        if item.secret {
+            deleteAttachments(of: item)
+        } else {
+            trash.insert(TrashEntry(item: item), at: 0)
+            trimTrash()
+        }
         scheduleSave()
+        scheduleTrashSave()
         onChange?()
+    }
+
+    /// 记一次粘贴：用于「常用」排序。不触发 onChange——粘贴次数不值得为此同步一轮
+    public func markUsed(_ itemID: UUID, now: Date = Date()) {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        items[index].useCount = (items[index].useCount ?? 0) + 1
+        items[index].lastUsedAt = now
+        scheduleSave()
+    }
+
+    /// 清空历史：所有卡片进废纸篓，手滑了还能找回；Secret 卡片直接删干净
+    public func removeAll() {
+        let removed = items
+        addTombstones(for: removed)
+        items.removeAll()
+        trash = removed.filter { !$0.secret }.map { TrashEntry(item: $0) } + trash
+        trimTrash()
+        for item in removed where item.secret { deleteAttachments(of: item) }
+        scheduleSave()
+        scheduleTrashSave()
+        onChange?()
+    }
+
+    // MARK: - 废纸篓
+
+    /// 从废纸篓恢复：回到历史最前面，并撤掉它的删除记录。
+    /// 恢复只在本机生效——已经同步到这次删除的其它设备，要等删除记录过期后才会重新接受这张卡片
+    public func restore(fromTrash itemID: UUID) {
+        guard let index = trash.firstIndex(where: { $0.id == itemID }) else { return }
+        let entry = trash.remove(at: index)
+        _ = add(entry.item)
+        scheduleTrashSave()
+    }
+
+    public func deletePermanently(fromTrash itemID: UUID) {
+        guard let index = trash.firstIndex(where: { $0.id == itemID }) else { return }
+        let entry = trash.remove(at: index)
+        deleteAttachments(of: entry.item)
+        scheduleTrashSave()
+    }
+
+    public func emptyTrash() {
+        let removed = trash
+        trash.removeAll()
+        for entry in removed { deleteAttachments(of: entry.item) }
+        scheduleTrashSave()
+    }
+
+    private func purgeExpiredTrash(now: Date = Date()) {
+        let expired = trash.filter { $0.isExpired(now: now) }
+        guard !expired.isEmpty else { return }
+        trash.removeAll { $0.isExpired(now: now) }
+        for entry in expired { deleteAttachments(of: entry.item) }
+        scheduleTrashSave()
+    }
+
+    /// 废纸篓有上限：超了先丢最早删掉的
+    private func trimTrash() {
+        guard trash.count > TrashEntry.capacity else { return }
+        let dropped = Array(trash[TrashEntry.capacity...])
+        trash = Array(trash.prefix(TrashEntry.capacity))
+        for entry in dropped { deleteAttachments(of: entry.item) }
+        scheduleTrashSave()
+    }
+
+    /// 删掉卡片引用的附件文件。仍被别的卡片（包括废纸篓里的）引用的除外
+    private func deleteAttachments(of item: ClipItem) {
+        let others = items + trash.map(\.item)
+        if let name = item.imageFileName, !others.contains(where: { $0.id != item.id && $0.imageFileName == name }) {
+            imageStore.delete(fileName: name)
+        }
+        if let name = item.pdfFileName, !others.contains(where: { $0.id != item.id && $0.pdfFileName == name }) {
+            imageStore.delete(fileName: name)
+        }
     }
 
     /// 合并其它设备同步来的条目，返回新合入的条数
@@ -204,14 +322,6 @@ public final class HistoryRepository: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[index].isPinned.toggle()
         scheduleSave()
-    }
-
-    public func removeAll() {
-        addTombstones(for: items)
-        items.removeAll()
-        imageStore.deleteAll()
-        scheduleSave()
-        onChange?()
     }
 
     // MARK: - 墓碑
@@ -261,12 +371,16 @@ public final class HistoryRepository: ObservableObject {
     public func flush() {
         pendingSave?.cancel(); pendingSave = nil
         pendingActionSave?.cancel(); pendingActionSave = nil
+        pendingTrashSave?.cancel(); pendingTrashSave = nil
         historySnapshot.set(items)
         actionSnapshot.set(actionCards)
+        trashSnapshot.set(trash)
         let store = self.store
         let actionStore = self.actionStore
+        let trashStore = self.trashStore
         let history = historySnapshot
         let actions = actionSnapshot
+        let trash = trashSnapshot
         saveQueue.sync {
             do { try store.save(history.get()) } catch {
                 Log.storage.error("保存历史失败: \(error.localizedDescription, privacy: .public)")
@@ -274,6 +388,11 @@ public final class HistoryRepository: ObservableObject {
             if let actionStore {
                 do { try actionStore.save(actions.get()) } catch {
                     Log.storage.error("保存动作卡片失败: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            if let trashStore {
+                do { try trashStore.save(trash.get()) } catch {
+                    Log.storage.error("保存废纸篓失败: \(error.localizedDescription, privacy: .public)")
                 }
             }
         }
@@ -288,15 +407,31 @@ public final class HistoryRepository: ObservableObject {
     }
 
     private func cleanupImages(for removed: [ClipItem]) {
+        // 仍被其它条目（如同步副本）引用的附件不删
         for item in removed {
-            // 仍被其它条目（如同步副本）引用的附件不删
-            if let name = item.imageFileName, !items.contains(where: { $0.id != item.id && $0.imageFileName == name }) {
+            if let name = item.imageFileName, !items.contains(where: { $0.id != item.id && $0.imageFileName == name }),
+               !trash.contains(where: { $0.item.id != item.id && $0.item.imageFileName == name }) {
                 imageStore.delete(fileName: name)
             }
-            if let name = item.pdfFileName, !items.contains(where: { $0.id != item.id && $0.pdfFileName == name }) {
+            if let name = item.pdfFileName, !items.contains(where: { $0.id != item.id && $0.pdfFileName == name }),
+               !trash.contains(where: { $0.item.id != item.id && $0.item.pdfFileName == name }) {
                 imageStore.delete(fileName: name)
             }
         }
+    }
+
+    private func scheduleTrashSave() {
+        guard let trashStore else { return }
+        pendingTrashSave?.cancel()
+        trashSnapshot.set(trash)
+        let snapshot = trashSnapshot
+        let work = DispatchWorkItem {
+            do { try trashStore.save(snapshot.get()) } catch {
+                Log.storage.error("保存废纸篓失败: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        pendingTrashSave = work
+        saveQueue.asyncAfter(deadline: .now() + saveDelay, execute: work)
     }
 
     private func saveTombstones() {

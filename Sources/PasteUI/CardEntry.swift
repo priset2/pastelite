@@ -34,6 +34,12 @@ public enum CardEntry: Identifiable, Hashable {
         }
     }
 
+    /// 粘贴过的次数（只有内容卡片有）
+    public var timesUsed: Int {
+        if case .clip(let item) = self { return item.timesUsed }
+        return 0
+    }
+
     public var isAction: Bool {
         if case .clip = self { return false }
         return true

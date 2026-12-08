@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 粘贴前的轻量文本变换，全部是纯函数。
@@ -21,6 +22,21 @@ public enum TextTransform: String, CaseIterable, Codable, Sendable, Identifiable
     case base64Encode
     case base64Decode
     case timestampToDate
+    case cleanURL
+    case sortLines
+    case uniqueLines
+    case removeEmptyLines
+    case joinLines
+    case kebabCase
+    case titleCase
+    case toSimplified
+    case toTraditional
+    case toHalfWidth
+    case htmlEscape
+    case htmlUnescape
+    case shellQuote
+    case md5
+    case sha256
 
     public var id: String { rawValue }
 
@@ -31,11 +47,17 @@ public enum TextTransform: String, CaseIterable, Codable, Sendable, Identifiable
 
     public var group: Group {
         switch self {
-        case .trim, .stripHTML, .collapseWhitespace, .stripInvisible: return .clean
-        case .uppercase, .lowercase, .camelCase, .snakeCase: return .casing
+        case .trim, .stripHTML, .collapseWhitespace, .stripInvisible, .cleanURL,
+             .sortLines, .uniqueLines, .removeEmptyLines, .joinLines:
+            return .clean
+        case .uppercase, .lowercase, .camelCase, .snakeCase, .kebabCase, .titleCase,
+             .toSimplified, .toTraditional, .toHalfWidth:
+            return .casing
         case .markdownQuote, .markdownCode, .jsonPretty, .jsonMinify,
-             .jsonEscapeString, .jsonUnescapeString: return .markup
-        case .urlEncode, .urlDecode, .base64Encode, .base64Decode: return .encoding
+             .jsonEscapeString, .jsonUnescapeString, .htmlEscape, .htmlUnescape:
+            return .markup
+        case .urlEncode, .urlDecode, .base64Encode, .base64Decode, .shellQuote, .md5, .sha256:
+            return .encoding
         case .timestampToDate: return .date
         }
     }
@@ -66,6 +88,21 @@ public enum TextTransform: String, CaseIterable, Codable, Sendable, Identifiable
         case .base64Encode: return "Base64 编码"
         case .base64Decode: return "Base64 解码"
         case .timestampToDate: return "时间戳转日期"
+        case .cleanURL: return "净化链接（去掉跟踪参数）"
+        case .sortLines: return "行排序"
+        case .uniqueLines: return "去掉重复行"
+        case .removeEmptyLines: return "去掉空行"
+        case .joinLines: return "合并为一行"
+        case .kebabCase: return "短横线命名 (kebab-case)"
+        case .titleCase: return "词首大写 (Title Case)"
+        case .toSimplified: return "繁体转简体"
+        case .toTraditional: return "简体转繁体"
+        case .toHalfWidth: return "全角转半角"
+        case .htmlEscape: return "HTML 实体转义"
+        case .htmlUnescape: return "还原 HTML 实体"
+        case .shellQuote: return "Shell 转义"
+        case .md5: return "MD5 摘要"
+        case .sha256: return "SHA-256 摘要"
         }
     }
 
@@ -96,10 +133,10 @@ public enum TextTransform: String, CaseIterable, Codable, Sendable, Identifiable
             return input.uppercased()
         case .lowercase:
             return input.lowercased()
-        case .camelCase, .snakeCase:
+        case .camelCase, .snakeCase, .kebabCase, .titleCase:
             // 逐行处理，保留原有的换行结构
             return input.split(separator: "\n", omittingEmptySubsequences: false)
-                .map { Self.recase(String($0), camel: self == .camelCase) }
+                .map { Self.recase(String($0), style: self) }
                 .joined(separator: "\n")
         case .markdownQuote:
             return input.split(separator: "\n", omittingEmptySubsequences: false)
@@ -142,6 +179,26 @@ public enum TextTransform: String, CaseIterable, Codable, Sendable, Identifiable
             return text
         case .timestampToDate:
             return Self.timestampString(from: input)
+        case .cleanURL:
+            return Self.cleanURL(input)
+        case .sortLines, .uniqueLines, .removeEmptyLines, .joinLines:
+            return Self.transformLines(input, style: self)
+        case .toSimplified:
+            return input.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? input
+        case .toTraditional:
+            return input.applyingTransform(StringTransform("Simplified-Traditional"), reverse: false) ?? input
+        case .toHalfWidth:
+            return Self.toHalfWidth(input)
+        case .htmlEscape:
+            return Self.escapeHTML(input)
+        case .htmlUnescape:
+            return Self.unescapeHTML(input)
+        case .shellQuote:
+            return "'" + input.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        case .md5:
+            return Insecure.MD5.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+        case .sha256:
+            return SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
         }
     }
 
@@ -156,16 +213,22 @@ public enum TextTransform: String, CaseIterable, Codable, Sendable, Identifiable
         return set
     }()
 
-    /// 把一行文字拆成单词后重新拼接：驼峰或下划线
-    static func recase(_ line: String, camel: Bool) -> String {
+    /// 把一行文字拆成单词后重新拼接：驼峰、下划线、短横线，或词首大写
+    static func recase(_ line: String, style: TextTransform) -> String {
         let words = Self.words(in: line)
         guard !words.isEmpty else { return line }
-        if camel {
+        switch style {
+        case .camelCase:
             return words.enumerated()
                 .map { $0.offset == 0 ? $0.element.lowercased() : $0.element.prefix(1).uppercased() + $0.element.dropFirst().lowercased() }
                 .joined()
+        case .snakeCase:
+            return words.map { $0.lowercased() }.joined(separator: "_")
+        case .kebabCase:
+            return words.map { $0.lowercased() }.joined(separator: "-")
+        default:
+            return words.map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }.joined(separator: " ")
         }
-        return words.map { $0.lowercased() }.joined(separator: "_")
     }
 
     /// 按空白和常见分隔符拆词，再拆开驼峰与「数字接字母」的边界：

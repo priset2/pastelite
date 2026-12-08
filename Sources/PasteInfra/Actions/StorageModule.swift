@@ -14,9 +14,10 @@ public final class StorageModule: ActionModule, @unchecked Sendable {
 
     public var definitions: [ActionDefinition] {
         [
+            // 标题里写明「系统」：PasteLite 自己也有废纸篓（面板里删掉的卡片），搜「废纸篓」时两张卡不能混
             ActionDefinition(
-                id: Self.emptyTrashID, title: "清空废纸篓",
-                keywords: ["清空废纸篓", "废纸篓", "trash", "empty trash", "清理"],
+                id: Self.emptyTrashID, title: "清空系统废纸篓",
+                keywords: ["清空系统废纸篓", "系统废纸篓", "废纸篓", "trash", "empty trash", "清理"],
                 symbol: "trash", category: "存储",
                 isDestructive: true,
                 hint: "不可撤销。在面板中需再次回车确认"

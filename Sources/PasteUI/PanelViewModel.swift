@@ -11,11 +11,18 @@ public final class PanelViewModel: ObservableObject {
     @Published public var query = "" {
         didSet {
             if query != oldValue {
+                highlightTerms = ClipSearchQuery.matchingTerms(in: query)
                 selection = filteredEntries.first?.id
                 previewEntry = nil
             }
         }
     }
+    /// 当前搜索拆出来的词；卡片据此把命中的文字加粗。随 query 更新，不单独发布
+    public private(set) var highlightTerms: [String] = []
+    /// 这次粘贴要把光标往左移几个字符（片段里的 `{cursor}`），由 PanelController 在粘贴时读取
+    public private(set) var pendingCursorBack = 0
+    /// 片段里有 `{ask:字段}` 时，交给界面收集填写结果；回传 nil 表示用户取消，这次就不粘贴了
+    public var snippetForm: (([String], @escaping ([String: String]?) -> Void) -> Void)?
     @Published public var selection: String?
     @Published public var previewEntry: CardEntry?
     /// 预览动作卡片时正在调整的取值
@@ -42,6 +49,8 @@ public final class PanelViewModel: ObservableObject {
     public private(set) var pendingStackRestoreID: UUID?
     /// 最近一次从队列粘贴的位置，用于 ⌘Z 撤销
     private var lastStackPaste: (id: UUID, index: Int)?
+    /// 最近一次删掉的卡片，⌘Z 可以从废纸篓恢复
+    private var lastTrashedIDs: [UUID] = []
 
     private let categoryStore: CategoryStore
     public let stackStore: StackStore
@@ -59,6 +68,12 @@ public final class PanelViewModel: ObservableObject {
     public var onPasteFile: ((ClipItem) -> Void)?
     /// 打开独立的粘贴队列浮窗
     public var onOpenStack: (() -> Void)?
+    /// 打开主界面（由 AppContainer 注入：先收起面板，再把主窗口亮出来）
+    public var onOpenMainWindow: (() -> Void)?
+    /// 悬浮置顶：把卡片钉在屏幕最前。返回 false 表示满了（由 AppContainer 接到 PinnedCardsController）
+    public var onPinFloating: ((ClipItem) -> Bool)?
+    public var onUnpinFloating: ((ClipItem) -> Void)?
+    public var isFloatingPinned: ((UUID) -> Bool)?
     public var onError: ((Error) -> Void)?
     /// 打开 AI 对话 / 用模板处理某张卡片（由 AppContainer 注入）
     public var onOpenAIChat: (() -> Void)?
@@ -114,6 +129,18 @@ public final class PanelViewModel: ObservableObject {
                 self?.dataRevision &+= 1
                 self?.invalidateFilteredEntries()
                 self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
+        // 废纸篓增减时刷新列表；清空废纸篓后退回「全部」
+        repository.$trash
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] trash in
+                guard let self else { return }
+                self.dataRevision &+= 1
+                self.invalidateFilteredEntries()
+                self.objectWillChange.send()
+                if self.filter == .trash, trash.isEmpty { self.filter = .all }
             }
             .store(in: &cancellables)
 
@@ -195,25 +222,77 @@ public final class PanelViewModel: ObservableObject {
                 guard case .clip(let item) = entry else { return false }
                 return item.categoryList.contains(id)
             }
+        case .trash:
+            base = repository.trash.map { CardEntry.clip($0.item) }
+        case .frequentlyUsed:
+            // 按粘贴次数从多到少；次数相同的还是新的在前
+            base = base
+                .filter { $0.timesUsed > 0 }
+                .sorted { lhs, rhs in
+                    if lhs.timesUsed != rhs.timesUsed { return lhs.timesUsed > rhs.timesUsed }
+                    return (lhs.createdAt ?? .distantPast) > (rhs.createdAt ?? .distantPast)
+                }
         }
         let result: [CardEntry]
         if keyword.isEmpty {
             result = base
         } else {
             let search = ClipSearchQuery.parse(keyword)
-            result = base.filter { entry in
+            var scored: [(entry: CardEntry, match: ClipSearchQuery.Match)] = []
+            for entry in base {
+                let match: ClipSearchQuery.Match?
                 switch entry {
                 case .clip(let item):
-                    return search.matches(item)
+                    match = search.match(for: item)
                 case .actionTemplate, .actionCard:
-                    return search.matchesAction(searchableText: entry.searchableText)
+                    match = search.matchAction(searchableText: entry.searchableText)
                 }
+                if let match { scored.append((entry, match)) }
             }
+            // 有搜索词时按相关度排，而不是按时间：全是精确命中的在前，其次分数高的；
+            // 分数一样才轮到新的在前
+            scored.sort { lhs, rhs in
+                if lhs.match.allExact != rhs.match.allExact { return lhs.match.allExact }
+                if lhs.match.score != rhs.match.score { return lhs.match.score > rhs.match.score }
+                return (lhs.entry.createdAt ?? .distantPast) > (rhs.entry.createdAt ?? .distantPast)
+            }
+            result = scored.map(\.entry)
         }
         filteredCache = result
         filteredCacheKey = key
+        // id 列表和下标一起缓存：面板每次求值都要拿 id 列表，2000 张卡片现拼一遍字符串要一两毫秒
+        cachedIDs = result.map(\.id)
+        filteredIndexes = Dictionary(cachedIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        listRevision &+= 1
         return result
     }
+
+    /// 列表里的一张卡片：它在当前列表里的下标和内容
+    public struct CardSlot: Equatable {
+        public let index: Int
+        public let entry: CardEntry
+    }
+
+    /// 卡片列表的 id，和 `filteredEntries` 一起缓存
+    public var filteredIDs: [String] {
+        // 缓存刚失效（仓库变了、搜索词变了）而列表还没重算：先重算，保证 id 和列表是同一份
+        if filteredCache == nil { _ = filteredEntries }
+        return cachedIDs
+    }
+    private var cachedIDs: [String] = []
+    private var filteredIndexes: [String: Int] = [:]
+    /// 卡片列表的代次：筛选结果每重算一次加一。视图层拿它当「列表变没变」的判断依据
+    public private(set) var listRevision = 0
+
+    /// 某张卡片在当前列表里的下标和内容；不在列表里（刚被筛掉）时为 nil
+    public func card(at id: String) -> CardSlot? {
+        let entries = filteredEntries
+        guard let index = filteredIndexes[id] else { return nil }
+        return CardSlot(index: index, entry: entries[index])
+    }
+
+    /// 当前筛选下是否有废纸篓里的卡片（这时回车、右键的语义都变成「恢复 / 彻底删除」）
+    public var isShowingTrash: Bool { filter == .trash }
 
     public var selectedEntry: CardEntry? {
         filteredEntries.first { $0.id == selection }
@@ -229,8 +308,17 @@ public final class PanelViewModel: ObservableObject {
 
     private var justOpened = false
 
-    /// 面板出场进度：0 = 收起，1 = 完全展开。窗口本身直接上屏，观感由 SwiftUI 逐帧插值。
-    @Published public var presenceProgress: Double = 0
+    /// 面板当前是不是显示着。进场、退场动画在窗口层做，这里只用来管视图的状态（搜索框的焦点、没收完的输入）
+    @Published public private(set) var isPresented = false
+
+    /// 面板显示之后调用
+    public func markPresented() { isPresented = true }
+
+    /// 面板开始收起时调用
+    public func markDismissed() {
+        flushLiveAdjustment()
+        isPresented = false
+    }
 
     /// 面板刚打开的这段时间里，列表不要跟随选中项滚动（否则会把位置拽到上次选中的卡片）
     @Published public private(set) var isOpening = false
@@ -271,7 +359,8 @@ public final class PanelViewModel: ObservableObject {
     public func state(for entry: CardEntry) -> ActionValue? {
         switch entry {
         case .actionTemplate(let def): return states[def.id]
-        case .actionCard(let card, _): return card.instance.actionValue
+        // 刚实时调过的值优先于卡片上记的旧值：同一个动作的几张卡片显示的都是系统现在的值
+        case .actionCard(let card, let def): return states[def.id] ?? card.instance.actionValue
         case .clip: return nil
         }
     }
@@ -333,6 +422,12 @@ public final class PanelViewModel: ObservableObject {
 
     public func allowHoverSelection() {
         hoverSelectionSuppressed = false
+    }
+
+    /// 卡片流正在滚动：滚动期间不响应悬停选中。
+    /// 鼠标真的再动一下（`allowHoverSelection`）才恢复——指针停在原地时卡片从它底下滑过，不该改选中
+    public func noteScrolling() {
+        hoverSelectionSuppressed = true
     }
 
     /// 鼠标扫过卡片：只改选中，不驱动滚动
@@ -431,6 +526,11 @@ public final class PanelViewModel: ObservableObject {
     public func activate(_ entry: CardEntry) {
         switch entry {
         case .clip(let item):
+            // 废纸篓里按回车是把卡片找回来，不是把它粘出去
+            if isShowingTrash {
+                restore(item)
+                return
+            }
             paste(item, plainText: settings.pastePlainTextByDefault)
         case .actionTemplate:
             select(entry.id)
@@ -441,6 +541,10 @@ public final class PanelViewModel: ObservableObject {
     }
 
     public func paste(_ item: ClipItem, plainText: Bool = false, transform: TextTransform? = nil) {
+        if isTrashed(item) {
+            restore(item)
+            return
+        }
         guard !item.secret else {
             Task { [weak self] in
                 guard let self, await self.authorize(item, action: "粘贴") else { return }
@@ -488,12 +592,30 @@ public final class PanelViewModel: ObservableObject {
         return true
     }
 
-    private func performPaste(_ item: ClipItem, plainText: Bool, transform: TextTransform?) {
+    /// - Parameter formAsked: 片段里的空位已经问过用户了。填空回调会带着答案再进来一次，这次不能再问，
+    ///   否则表单会一遍遍地重新弹出来
+    private func performPaste(_ item: ClipItem, plainText: Bool, transform: TextTransform?,
+                              answers: [String: String] = [:], formAsked: Bool = false) {
         withAnimation(.easeIn(duration: 0.12)) { previewEntry = nil }
         var output = item
         var plain = plainText
+        pendingCursorBack = 0
         if item.snippet {
-            output.text = item.expandedSnippetText(clipboard: pasteService.clipboardText)
+            let template = item.text ?? ""
+            // 片段里留了空位：先让界面问一遍，用户填了再粘。用户全部留空也照常展开
+            let fields = SnippetExpander.fields(in: template)
+            if !fields.isEmpty, !formAsked, let snippetForm {
+                snippetForm(fields) { [weak self] filled in
+                    guard let self, let filled else { return }
+                    self.performPaste(item, plainText: plainText, transform: transform,
+                                      answers: filled, formAsked: true)
+                }
+                return
+            }
+            let expanded = SnippetExpander.expandWithCursor(template, clipboard: pasteService.clipboardText,
+                                                            answers: answers)
+            output.text = expanded.text
+            if let offset = expanded.cursorOffset { pendingCursorBack = expanded.text.count - offset }
             output.kind = .text
             output.urlString = nil
             output.richTextData = nil
@@ -522,6 +644,13 @@ public final class PanelViewModel: ObservableObject {
             self.pasteService.write(item, plainText: false)
             self.showNotice("已复制")
         }
+    }
+
+    /// 只复制一小段文字（识别出的验证码、快递单号）。声明成「保密、瞬态」：
+    /// 这几个数字本来就排在「不记录」的位置，不该再单独成一张卡片进历史
+    public func copyText(_ text: String) {
+        pasteService.writeSensitiveText(text)
+        showNotice("已复制")
     }
 
     public func toggleSecret(_ item: ClipItem) {
@@ -637,6 +766,13 @@ public final class PanelViewModel: ObservableObject {
         onOpenStack?()
     }
 
+    /// 面板左上角的「主界面」：收起预览，交给外面去开窗口
+    public func openMainWindow() {
+        guard let onOpenMainWindow else { return }
+        closePreview()
+        onOpenMainWindow()
+    }
+
     public func clearStack() {
         stackStore.clear()
         if filter == .stack { filter = .all }
@@ -669,13 +805,59 @@ public final class PanelViewModel: ObservableObject {
         onPaste?(item, false)
     }
 
-    /// 撤销最近一次队列粘贴：放回队首
+    /// ⌘Z：先撤销最近一次队列粘贴（放回队首）；没有的话再撤销最近一次删除（从废纸篓恢复）
     public func undoStackPaste() {
-        guard let last = lastStackPaste else { return }
-        stackStore.restore(last.id, at: last.index)
-        lastStackPaste = nil
-        showNotice("已撤销队列粘贴")
+        if let last = lastStackPaste {
+            stackStore.restore(last.id, at: last.index)
+            lastStackPaste = nil
+            showNotice("已撤销队列粘贴")
+        } else if !lastTrashedIDs.isEmpty {
+            let count = lastTrashedIDs.count
+            for id in lastTrashedIDs { repository.restore(fromTrash: id) }
+            lastTrashedIDs = []
+            showNotice("已恢复 \(count) 张卡片")
+        }
     }
+
+    // MARK: - 废纸篓
+
+    public func isTrashed(_ item: ClipItem) -> Bool {
+        repository.trash.contains { $0.id == item.id }
+    }
+
+    /// 从废纸篓恢复到历史最前面
+    public func restore(_ item: ClipItem) {
+        guard isTrashed(item) else { return }
+        repository.restore(fromTrash: item.id)
+        lastTrashedIDs.removeAll { $0 == item.id }
+        showNotice("已恢复到历史最前面")
+    }
+
+    /// 彻底删除废纸篓里的一张卡片。右键菜单走这里：菜单项上已经写明了「彻底删除」
+    public func deletePermanently(_ item: ClipItem) {
+        guard isTrashed(item) else { return }
+        repository.deletePermanently(fromTrash: item.id)
+        lastTrashedIDs.removeAll { $0 == item.id }
+        showNotice("已彻底删除")
+    }
+
+    /// 弹出确认框；确认后由界面调用 `emptyTrash()`
+    public func requestEmptyTrash() {
+        guard !repository.trash.isEmpty else {
+            showNotice("废纸篓是空的")
+            return
+        }
+        isConfirmingEmptyTrash = true
+    }
+
+    public func emptyTrash() {
+        repository.emptyTrash()
+        lastTrashedIDs = []
+        showNotice("已清空废纸篓")
+    }
+
+    /// 「清空废纸篓」确认框是否打开
+    @Published public var isConfirmingEmptyTrash = false
 
     public func pasteSucceeded() {
         pendingStackRestoreID = nil
@@ -808,6 +990,10 @@ public final class PanelViewModel: ObservableObject {
             return repository.items.filter(\.snippet).count
         case .custom(let id):
             return repository.items.filter { $0.categoryList.contains(id) }.count
+        case .trash:
+            return repository.trash.count
+        case .frequentlyUsed:
+            return repository.items.filter { $0.timesUsed > 0 }.count
         }
     }
 
@@ -832,15 +1018,129 @@ public final class PanelViewModel: ObservableObject {
         withAnimation(.easeIn(duration: 0.14)) { previewEntry = nil }
     }
 
-    /// 预览层里按回车：内容 → 粘贴；动作 → 以当前滑块值执行
+    /// 预览层里按回车：内容 → 粘贴；带取值的动作（亮度、开关、选项）→ 已经实时生效了，直接收起；
+    /// 不带取值的动作 → 执行
     public func confirmPreview() {
         guard let entry = previewEntry else { return }
         switch entry {
         case .clip(let item):
             paste(item, plainText: settings.pastePlainTextByDefault)
         case .actionTemplate(let def), .actionCard(_, let def):
-            execute(definition: def, value: previewValue)
+            if def.parameter != nil, !def.isDestructive {
+                closePreview()
+            } else {
+                execute(definition: def, value: previewValue)
+            }
         }
+    }
+
+    // MARK: - 实时调整
+
+    /// 还有没打到系统上的调整时，记着是哪个动作；面板收起的那一刻补上
+    private var liveDefinition: ActionDefinition?
+    private var liveBusy = false
+    private var livePending: Double?
+    private var liveFlush: Task<Void, Never>?
+    private var liveLastRun = Date.distantPast
+
+    /// 调整功能卡片的取值，实时生效。`steps` 为负是调小。
+    ///
+    /// - 卡片流里（没开预览）：只调数值卡片（亮度、音量），由 `↑` `↓` 触发；`←` `→` 永远是换卡片
+    /// - 预览里：数值增减，开关拨一下，选项换到下一个 / 上一个，四个方向键都归它
+    ///
+    /// 返回 false 表示这张卡片没什么可调的，或者已经到头了、调不动，按键另作他用
+    public func adjustSelected(steps: Int) -> Bool {
+        guard let entry = previewEntry ?? selectedEntry,
+              let def = entry.definition, let parameter = def.parameter, !def.isDestructive else { return false }
+        let inPreview = previewEntry != nil
+        let shown = parameter.normalize(inPreview ? previewValue : (state(for: entry) ?? parameter.defaultValue))
+        let next: ActionValue
+        switch parameter.kind {
+        case .number:
+            let current = shown.numberValue ?? parameter.numberDefault
+            next = .number(min(max(current + Double(steps) * parameter.step, parameter.minValue), parameter.maxValue))
+        case .toggle:
+            // 不在预览里不拨开关：卡片流里的回车、空格才是打开它的方式，免得路过时误触
+            guard inPreview else { return false }
+            next = .toggle(!(shown.boolValue ?? parameter.boolDefault))
+        case .choice:
+            guard inPreview, !parameter.options.isEmpty else { return false }
+            let current = shown.choiceValue ?? parameter.choiceDefault
+            let index = parameter.options.firstIndex { $0.id == current } ?? 0
+            let target = min(max(index + (steps >= 0 ? 1 : -1), 0), parameter.options.count - 1)
+            guard target != index else { return false }
+            next = .choice(parameter.options[target].id)
+        }
+        guard parameter.normalize(next) != shown else { return false }
+        if inPreview {
+            withAnimation(Motion.quick) { previewValue = next }
+        }
+        applyLive(definition: def, value: next)
+        return true
+    }
+
+    /// 预览里的滑块、开关、选项拖动时实时生效，不用等回车
+    public func previewValueChanged() {
+        guard let def = previewEntry?.definition else { return }
+        applyLive(definition: def, value: previewValue)
+    }
+
+    /// 立刻把动作做一遍（设定亮度、音量这类「设成多少」的动作，做几遍都一样，适合边拖边生效）。
+    /// 卡片上的读数马上变；系统那头按住连发时节流：刚打过的不重复打，停手一小会儿后补上最后一个值。
+    /// 「清空废纸篓」这类做一遍就够、做几遍会出事的动作不走这里
+    public func applyLive(definition: ActionDefinition, value: ActionValue) {
+        guard let parameter = definition.parameter, !definition.isDestructive else { return }
+        let normalized = parameter.normalize(value)
+        liveDefinition = definition
+        states[definition.id] = normalized
+        guard let number = normalized.numberValue else {
+            // 开关、选项：直接做
+            livePending = nil
+            runLive(definition, normalized)
+            return
+        }
+        livePending = number
+        if !liveBusy, Date().timeIntervalSince(liveLastRun) >= 0.08 {
+            runLive(definition, normalized)
+        } else if liveFlush == nil {
+            // 刚打过、或者上一发还没做完：停手 0.12 秒后补上最后的值
+            liveFlush = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.liveFlush = nil
+                if !self.liveBusy, let pending = self.livePending { self.runLive(definition, .number(pending)) }
+            }
+        }
+    }
+
+    private func runLive(_ definition: ActionDefinition, _ value: ActionValue) {
+        liveFlush?.cancel()
+        liveFlush = nil
+        livePending = nil
+        liveBusy = true
+        liveLastRun = Date()
+        let instance = ActionInstance(definitionID: definition.id, actionValue: value)
+        let registry = self.registry
+        Task { [weak self] in
+            let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do { try registry.execute(instance) } catch { return .failure(error) }
+                return .success(())
+            }.value
+            guard let self else { return }
+            self.liveBusy = false
+            if let pending = self.livePending {
+                self.runLive(definition, .number(pending))
+            } else {
+                self.liveDefinition = nil
+                if case .failure(let error) = result { self.onError?(error) }
+            }
+        }
+    }
+
+    /// 面板收起：还有没打出去的值，现在补上
+    public func flushLiveAdjustment() {
+        guard let def = liveDefinition, !liveBusy, let pending = livePending else { return }
+        runLive(def, .number(pending))
     }
 
     // MARK: - 动作执行
@@ -895,7 +1195,8 @@ public final class PanelViewModel: ObservableObject {
         delete(entry)
     }
 
-    /// ⌘⌫：有多选时需要按两次确认（一次 ⌘A 全选之后手滑删掉整段历史，代价太大）
+    /// ⌘⌫：有多选时需要按两次确认（一次 ⌘A 全选之后手滑删掉整段历史，代价太大）。
+    /// 在废纸篓里是彻底删除，同样按两次
     public func requestDeleteMarked() {
         let count = markedEntries.count
         guard !markedIDs.isEmpty, count > 0 else {
@@ -904,7 +1205,9 @@ public final class PanelViewModel: ObservableObject {
         }
         guard isConfirmingBatchDelete else {
             isConfirmingBatchDelete = true
-            showNotice("再按一次 ⌘⌫ 删除已选的 \(count) 张卡片") { [weak self] in
+            showNotice(isShowingTrash
+                       ? "再按一次 ⌘⌫ 彻底删除已选的 \(count) 张卡片，不能恢复"
+                       : "再按一次 ⌘⌫ 删除已选的 \(count) 张卡片") { [weak self] in
                 self?.isConfirmingBatchDelete = false
             }
             return
@@ -917,8 +1220,13 @@ public final class PanelViewModel: ObservableObject {
         let entries = markedEntries
         guard !markedIDs.isEmpty, !entries.isEmpty else { return }
         isConfirmingBatchDelete = false
-        for entry in entries { delete(entry) }
+        var trashed: [UUID] = []
+        for entry in entries {
+            if case .clip(let item) = entry, !item.secret, !isTrashed(item) { trashed.append(item.id) }
+            delete(entry)
+        }
         markedIDs = []
+        lastTrashedIDs = trashed
         showNotice("已删除 \(entries.count) 张卡片")
     }
 
@@ -926,8 +1234,16 @@ public final class PanelViewModel: ObservableObject {
         if previewEntry?.id == entry.id { previewEntry = nil }
         switch entry {
         case .clip(let item):
+            // 已经在废纸篓里的：这次是彻底删除
+            if isTrashed(item) {
+                deletePermanently(item)
+                return
+            }
             stackStore.remove(item.id)
             repository.remove(item)
+            // Secret 卡片不进废纸篓，删了就是删了，没什么可撤销的
+            lastTrashedIDs = item.secret ? [] : [item.id]
+            if !item.secret { showNotice("已移到废纸篓 · ⌘Z 撤销") }
         case .actionCard(let card, _): repository.removeAction(card)
         case .actionTemplate: break
         }
@@ -941,10 +1257,46 @@ public final class PanelViewModel: ObservableObject {
         }
     }
 
+    /// 悬浮置顶 / 取消：卡片钉在屏幕最前，所有桌面都可见。Secret 卡片先验证
+    public func toggleFloatingPin(_ item: ClipItem) {
+        if isFloatingPinned(item.id) {
+            onUnpinFloating?(item)
+            showNotice("已取消悬浮置顶")
+            return
+        }
+        guard !item.secret else {
+            Task { [weak self] in
+                guard let self, await self.authorize(item, action: "悬浮置顶") else { return }
+                self.pinFloating(item)
+            }
+            return
+        }
+        pinFloating(item)
+    }
+
+    /// 这张卡片是不是正钉在屏幕上
+    public func isFloatingPinned(_ itemID: UUID) -> Bool { isFloatingPinned?(itemID) == true }
+
+    /// 右键菜单用：动作卡片没有悬浮置顶
+    public func isFloatingPinned(_ entry: CardEntry) -> Bool {
+        guard case .clip(let item) = entry else { return false }
+        return isFloatingPinned(item.id)
+    }
+
+    private func pinFloating(_ item: ClipItem) {
+        if onPinFloating?(item) == false {
+            showNotice("悬浮卡片最多 \(PinnedCardsController.limit) 张，先取消几张")
+        } else {
+            showNotice("已悬浮置顶 · 鼠标移到卡片上，点 ✕ 取消")
+        }
+    }
+
     public func clearAll() {
         previewEntry = nil
         repository.removeAll()
-        showNotice("已清空")
+        // 清空的卡片都在废纸篓里，⌘Z 可以一次全找回来
+        lastTrashedIDs = repository.trash.map(\.id)
+        showNotice("已清空，卡片在废纸篓里保留 30 天")
     }
 
     /// 给面板外部（PanelController）用的提示
@@ -970,6 +1322,19 @@ public final class PanelViewModel: ObservableObject {
 
     // MARK: - 键盘
 
+    /// 最近一次往搜索框 / 板块输入框里打字的时间
+    private var lastTypedAt = Date.distantPast
+    /// 这么久之内接着按的空格算「还在打字」
+    public var typingBurst: TimeInterval = 0.9
+
+    /// 用户刚才（不到一秒）往输入框里打了一个字
+    public var isTyping: Bool { Date().timeIntervalSince(lastTypedAt) < typingBurst }
+
+    /// 每次有按键没被面板消费、交给输入框去打字之后调用（PanelController）
+    public func noteTyping() {
+        lastTypedAt = Date()
+    }
+
     /// 处理面板内的按键事件；返回 true 表示已消费
     public func handleKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -979,14 +1344,19 @@ public final class PanelViewModel: ObservableObject {
         case kVK_Escape:
             if previewEntry != nil { closePreview() } else { onClose?() }
             return true
-        case kVK_LeftArrow:
-            moveSelection(-1)
-            return true
-        case kVK_RightArrow, kVK_DownArrow:
-            moveSelection(1)
-            return true
-        case kVK_UpArrow:
-            moveSelection(-1)
+        case kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow:
+            // 预览开着：方向键调预览里的取值（数值、开关、选项），实时生效
+            let right = event.keyCode == kVK_RightArrow
+            let up = event.keyCode == kVK_UpArrow
+            let step = flags.contains(.shift) ? 10 : 1
+            if !command, previewEntry != nil,
+               adjustSelected(steps: (right || up) ? step : -step) { return true }
+            // 卡片流里：横向键永远换卡片。纵向键先看选中的是不是亮度、音量这类数值卡片，
+            // 是就调它（↑ 调大，⇧ 一次 10 格），到头了或者不是数值卡片，再拿来换卡片
+            let vertical = up || event.keyCode == kVK_DownArrow
+            if !command, vertical, previewEntry == nil,
+               adjustSelected(steps: (up ? 1 : -1) * (flags.contains(.shift) ? 10 : 1)) { return true }
+            moveSelection(right || event.keyCode == kVK_DownArrow ? 1 : -1)
             return true
         case kVK_Return, kVK_ANSI_KeypadEnter:
             if command {
@@ -1025,7 +1395,9 @@ public final class PanelViewModel: ObservableObject {
             undoStackPaste()
             return true
         case kVK_Space:
-            guard !command, query.isEmpty else { return false }
+            // 空格有两个身份：打字打到一半时是词之间的空格（「发票 2026」），停下来之后是「预览」。
+            // 搜索框空着的时候永远算预览；有字的时候看用户是不是还在连续输入（见 noteTyping）
+            guard !command, query.isEmpty || !isTyping else { return false }
             togglePreview()
             return true
         case kVK_Delete:

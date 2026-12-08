@@ -3,7 +3,7 @@ import SwiftUI
 import PasteCore
 import PasteInfra
 
-/// 预览层：内容卡片显示全文 / 大图；动作卡片提供滑块、开关、选项调整后执行
+/// 预览层：内容卡片显示全文 / 大图；动作卡片提供滑块、开关、选项，改一下就生效
 struct PreviewOverlay: View {
     let entry: CardEntry
     @Binding var value: ActionValue
@@ -22,6 +22,12 @@ struct PreviewOverlay: View {
     var onRequestState: () -> Void = {}
     /// 以文件形式粘贴（图片 → PNG，文本 → TXT）
     var onPasteAsFile: (() -> Void)? = nil
+    /// 只复制一段文字（识别出的验证码、快递单号）；不进历史
+    var onCopyText: ((String) -> Void)? = nil
+    /// 悬浮置顶：把这张卡片钉在屏幕最前
+    var onPinFloating: (() -> Void)? = nil
+    /// 预览里的滑块、开关一改就生效，不用等回车
+    var onLiveChange: () -> Void = {}
 
     @State private var showQRCode = false
 
@@ -114,13 +120,15 @@ struct PreviewOverlay: View {
             } else {
                 ClipPreviewContent(item: item, onSaveText: onSaveText,
                                    onSaveImage: onSaveImage, onCreateText: onCreateText,
-                                   onPolish: onPolish, onSplitLinks: onSplitLinks)
+                                   onPolish: onPolish, onSplitLinks: onSplitLinks,
+                                   onCopyText: onCopyText ?? { _ in })
             }
 
         case .actionTemplate(let def), .actionCard(_, let def):
             ActionPreviewContent(
                 definition: def, value: $value, accent: accent,
-                needsStateRead: needsStateRead, onRequestState: onRequestState
+                needsStateRead: needsStateRead, onRequestState: onRequestState,
+                onLiveChange: onLiveChange
             )
         }
     }
@@ -138,6 +146,11 @@ struct PreviewOverlay: View {
             if case .clip = entry {
                 IconToolButton(symbol: "trash", help: "删除这条历史", tint: .red) {
                     onDelete()
+                }
+                if let onPinFloating {
+                    IconToolButton(symbol: "pin.fill", help: "悬浮置顶：把这张卡片钉在屏幕最前") {
+                        onPinFloating()
+                    }
                 }
                 if entry.qrCodeText != nil {
                     IconToolButton(symbol: "qrcode", help: "生成二维码，手机扫码带走") {
@@ -165,11 +178,13 @@ struct PreviewOverlay: View {
                                kind: .primary, tint: .red, isEnabled: !isExecuting) {
                         onConfirm()
                     }
-                } else {
+                } else if let def = entry.definition, def.parameter == nil {
+                    // 没有可调的取值（锁屏、清空废纸篓这类）：只能靠这个按钮触发
                     PillButton(title: "执行", kind: .primary, isEnabled: !isExecuting) {
                         onConfirm()
                     }
                 }
+                // 亮度、音量、开关、选项：改一下就生效，不再放「执行」
             }
         }
     }
@@ -185,15 +200,16 @@ private struct ActionPreviewContent: View {
     let accent: Color
     var needsStateRead: Bool = false
     var onRequestState: () -> Void = {}
+    /// 拖滑块、拨开关的时候实时生效
+    var onLiveChange: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 18) {
             ZStack {
-                Circle().fill(accent.opacity(0.14)).frame(width: 96, height: 96)
+                Circle().fill(accent.opacity(0.14)).frame(width: 88, height: 88)
                 Image(systemName: definition.symbol)
                     .font(.system(size: 42, weight: .light))
                     .foregroundStyle(accent)
-                    .breatheSymbol(isActive: true)
             }
 
             if let parameter = definition.parameter {
@@ -235,7 +251,10 @@ private struct ActionPreviewContent: View {
             Slider(
                 value: Binding(
                     get: { min(max(value.numberValue ?? parameter.numberDefault, parameter.minValue), parameter.maxValue) },
-                    set: { v in withAnimation(Motion.quick) { value = .number(v) } }
+                    set: { v in
+                        withAnimation(Motion.quick) { value = .number(v) }
+                        onLiveChange()
+                    }
                 ),
                 in: parameter.minValue...parameter.maxValue,
                 step: parameter.step
@@ -259,7 +278,10 @@ private struct ActionPreviewContent: View {
                 .contentTransition(.numericText())
             Toggle("", isOn: Binding(
                 get: { value.boolValue ?? parameter.boolDefault },
-                set: { on in withAnimation(Motion.quick) { value = .toggle(on) } }
+                set: { on in
+                    withAnimation(Motion.quick) { value = .toggle(on) }
+                    onLiveChange()
+                }
             ))
             .labelsHidden()
             .toggleStyle(.switch)
@@ -277,6 +299,7 @@ private struct ActionPreviewContent: View {
                     let selected = (value.choiceValue ?? parameter.choiceDefault) == option.id
                     Button {
                         withAnimation(Motion.quick) { value = .choice(option.id) }
+                        onLiveChange()
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
@@ -312,11 +335,14 @@ private struct ClipPreviewContent: View {
     let onCreateText: (String) -> Void
     let onPolish: () -> Void
     let onSplitLinks: () -> Void
+    let onCopyText: (String) -> Void
 
     @State private var showTranslate = false
     @State private var editedImage: NSImage?
     @State private var isEditingText = false
     @State private var draftText = ""
+    /// 正文里识别出的电话、邮箱、验证码、快递单号
+    @State private var entities: [SmartEntity] = []
 
     var body: some View {
         switch item.kind {
@@ -327,6 +353,18 @@ private struct ClipPreviewContent: View {
         case .link: linkBody
         default: textBody
         }
+    }
+
+    /// 识别要跑正则，放到后台做，不挡预览首帧。结果写回 @State，所以这个函数自己留在主线程
+    @MainActor
+    private func detectEntities() async {
+        let body = item.body
+        guard item.kind == .text, !body.isEmpty else {
+            entities = []
+            return
+        }
+        let found = await Task.detached(priority: .userInitiated) { SmartEntityDetector.detect(in: body) }.value
+        entities = found
     }
 
     // MARK: - 文本
@@ -346,6 +384,9 @@ private struct ClipPreviewContent: View {
                 HStack(spacing: 8) {
                     if item.kind == .text, linkExtraction.hasLinks {
                         linkChips(linkExtraction)
+                    }
+                    if !entities.isEmpty {
+                        entityChips(entities)
                     }
                     Spacer(minLength: 8)
                     if item.kind == .text || item.kind == .richText {
@@ -388,6 +429,7 @@ private struct ClipPreviewContent: View {
                 .padding(24)
             }
         }
+        .task(id: item.text) { await detectEntities() }
     }
 
     // MARK: - 链接
@@ -461,6 +503,54 @@ private struct ClipPreviewContent: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// 电话、邮箱、验证码、快递单号：点一下直接拿来用——复制验证码本身、FaceTime 拨号、写邮件、查快递
+    private func entityChips(_ entities: [SmartEntity]) -> some View {
+        ForEach(entities.prefix(3)) { entity in
+            Button {
+                use(entity)
+            } label: {
+                Label(entity.value, systemImage: entity.kind.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.10)))
+                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.12), lineWidth: 0.6))
+            }
+            .buttonStyle(.plain)
+            .help(help(for: entity))
+            .contextMenu {
+                Button("复制") { onCopyText(entity.value) }
+            }
+        }
+    }
+
+    private func help(for entity: SmartEntity) -> String {
+        switch entity.kind {
+        case .verificationCode: return "只复制验证码"
+        case .phone: return "用 FaceTime 拨打"
+        case .email: return "写邮件"
+        case .trackingNumber: return "复制单号并打开快递查询"
+        }
+    }
+
+    private func use(_ entity: SmartEntity) {
+        switch entity.kind {
+        case .verificationCode:
+            onCopyText(entity.value)
+        case .phone:
+            let digits = entity.value.filter { $0.isNumber || $0 == "+" }
+            if let url = URL(string: "tel://" + digits) { NSWorkspace.shared.open(url) }
+        case .email:
+            if let url = URL(string: "mailto:" + entity.value) { NSWorkspace.shared.open(url) }
+        case .trackingNumber:
+            onCopyText(entity.value)
+            let query = entity.value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? entity.value
+            if let url = URL(string: "https://www.baidu.com/s?wd=" + query) { NSWorkspace.shared.open(url) }
         }
     }
 

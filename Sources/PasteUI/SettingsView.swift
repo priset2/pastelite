@@ -133,6 +133,18 @@ private struct GeneralTab: View {
             }
 
             Section {
+                Picker("左键点击", selection: $settings.statusItemLeftClick) {
+                    ForEach(StatusItemClickAction.allCases) { action in
+                        Text(action.title).tag(action)
+                    }
+                }
+                Text("右键点击、或按住 ⌥ 点击，始终显示菜单。菜单里也能打开主界面、统计和设置。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("菜单栏图标")
+            }
+
+            Section {
                 Toggle("记录剪贴板历史", isOn: Binding(
                     get: { !viewModel.recordingPaused },
                     set: { viewModel.setRecording(paused: !$0) }
@@ -148,7 +160,12 @@ private struct GeneralTab: View {
             Section {
                 Toggle("粘贴时默认使用纯文本", isOn: $settings.pastePlainTextByDefault)
                 Toggle("单击卡片直接粘贴", isOn: $settings.singleClickPastes)
+                Toggle("粘贴后面板保持打开", isOn: $settings.keepPanelOpenAfterPaste)
                 Toggle("复制后自动加入粘贴队列", isOn: $settings.autoCollectStack)
+                if viewModel.settings.keepPanelOpenAfterPaste {
+                    Text("粘完一张后面板留在原地并收回焦点，方便接着选下一张；按 Esc 收起。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text(viewModel.settings.singleClickPastes
                      ? "单击内容卡片就粘贴到上一个应用。⌘ 点选仍然是多选；双击依旧是复制。"
                      : "默认单击只选中、双击复制。开启后单击内容卡片就直接粘贴，手快的人少点一次。")
@@ -258,10 +275,11 @@ private struct HotkeyTab: View {
             }
 
             Section("面板内按键") {
-                keyRow("← →", "在卡片间移动")
+                keyRow("← → ↑ ↓", "在卡片间移动（左右键永远是换卡片）")
+                keyRow("↑ ↓", "选中的是亮度、音量这类数值卡片时：调大 / 调小，立刻生效（⇧ 一次 10 格）")
                 keyRow("回车", "粘贴内容卡片 / 执行动作卡片")
                 keyRow("⌥回车", "以纯文本粘贴")
-                keyRow("空格", "预览（动作卡片可在此调整参数）")
+                keyRow("空格", "预览（连续打字时是词间的空格）。功能卡片在预览里调整：方向键调数值、拨开关、换选项，立刻生效")
                 keyRow("⌘ 1–9", "直接粘贴第 N 张卡片")
                 keyRow("⇧⌘ 1–9", "把当前卡片加入 / 移出第 N 个板块")
                 keyRow("⌘A", "标记当前筛选下的全部内容卡片")
@@ -270,7 +288,7 @@ private struct HotkeyTab: View {
                 keyRow("⌘↩", "粘贴队列的下一张")
                 keyRow("⌘Z", "撤销最近一次队列粘贴（卡片放回原位）")
                 keyRow("⌘⌫", "删除当前卡片；有多选时按两次确认")
-                keyRow("Esc", "关闭面板")
+                keyRow("Esc", "关闭预览；没有预览时关闭面板")
             }
             Section("鼠标") {
                 keyRow("悬停", "选中卡片，并出现「粘贴」小按钮")
@@ -328,6 +346,14 @@ private struct PrivacyTab: View {
                     .font(.callout)
             } header: {
                 Text("自动忽略")
+            }
+
+            Section {
+                Toggle("屏幕共享、录屏时不显示 PasteLite", isOn: $settings.hideFromScreenSharing)
+            } header: {
+                Text("屏幕共享")
+            } footer: {
+                Text("开启后，会议共享、录屏里看不到 PasteLite 的面板与窗口，自己屏幕上和自己的截图里照常显示。剪贴板历史里常有不该给会议里的人看的内容，所以默认开启。靠识别屏幕上开着的会议和录屏软件（Zoom、腾讯会议、飞书、钉钉、Teams、FaceTime、QuickTime 录制等）来判断；浏览器里的会议认不出来。")
             }
 
             Section {

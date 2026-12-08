@@ -57,6 +57,7 @@ public final class StackWindowController: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.animationBehavior = .none
         panel.isExcludedFromWindowsMenu = true
+        WindowPrivacy.apply(panel)
 
         let root = StackWindowView(
             viewModel: viewModel,

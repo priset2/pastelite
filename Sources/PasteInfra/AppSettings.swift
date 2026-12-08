@@ -52,6 +52,23 @@ public struct Hotkey: Codable, Hashable, Sendable {
     }
 }
 
+/// 左键点击菜单栏图标做什么。右键（或按住 ⌥ 点击）始终是菜单
+public enum StatusItemClickAction: String, CaseIterable, Identifiable, Sendable {
+    /// 打开 / 收起面板
+    case panel
+    /// 显示菜单
+    case menu
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .panel: return "打开 / 收起面板"
+        case .menu: return "显示菜单"
+        }
+    }
+}
+
 @MainActor
 public final class AppSettings: ObservableObject {
     private enum Keys {
@@ -68,6 +85,9 @@ public final class AppSettings: ObservableObject {
         static let autoCollectStack = "autoCollectStack"
         static let singleClickPastes = "singleClickPastes"
         static let retentionDays = "retentionDays"
+        static let hideFromScreenSharing = "hideFromScreenSharing"
+        static let keepPanelOpenAfterPaste = "keepPanelOpenAfterPaste"
+        static let statusItemLeftClick = "statusItemLeftClick"
     }
 
     private let defaults: UserDefaults
@@ -117,6 +137,21 @@ public final class AppSettings: ObservableObject {
     @Published public var singleClickPastes: Bool {
         didSet { defaults.set(singleClickPastes, forKey: Keys.singleClickPastes) }
     }
+    /// 屏幕共享、录屏时不显示 PasteLite 的窗口内容（自己截图时拍得到）。默认开启：面板里的历史不适合给会议里的人看
+    @Published public var hideFromScreenSharing: Bool {
+        didSet {
+            defaults.set(hideFromScreenSharing, forKey: Keys.hideFromScreenSharing)
+            if oldValue != hideFromScreenSharing { onScreenSharingPrivacyChanged?(hideFromScreenSharing) }
+        }
+    }
+    /// 粘贴后面板不收起，方便连着往几个地方粘
+    @Published public var keepPanelOpenAfterPaste: Bool {
+        didSet { defaults.set(keepPanelOpenAfterPaste, forKey: Keys.keepPanelOpenAfterPaste) }
+    }
+    /// 左键点击菜单栏图标的行为。默认打开 / 收起面板——这是用得最多的动作，不该每次都先过一遍菜单
+    @Published public var statusItemLeftClick: StatusItemClickAction {
+        didSet { defaults.set(statusItemLeftClick.rawValue, forKey: Keys.statusItemLeftClick) }
+    }
     /// 历史保留天数；0 表示不限。置顶的卡片不受影响。
     @Published public var retentionDays: Int {
         didSet { defaults.set(retentionDays, forKey: Keys.retentionDays) }
@@ -147,6 +182,8 @@ public final class AppSettings: ObservableObject {
     /// 热键变化时回调，由 AppDelegate 重新注册
     public var onHotkeyChanged: ((Hotkey) -> Void)?
     public var onAIHotkeyChanged: ((Hotkey) -> Void)?
+    /// 「屏幕共享时隐藏窗口」开关变化时回调，由各窗口控制器重新应用
+    public var onScreenSharingPrivacyChanged: ((Bool) -> Void)?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -169,6 +206,12 @@ public final class AppSettings: ObservableObject {
         self.pastePlainTextByDefault = defaults.bool(forKey: Keys.pastePlainTextByDefault)
         self.autoCollectStack = defaults.bool(forKey: Keys.autoCollectStack)
         self.singleClickPastes = defaults.bool(forKey: Keys.singleClickPastes)
+        // 从没设置过按「隐藏」算：这个开关是保护性的，老用户升级后也该默认受益
+        self.hideFromScreenSharing = defaults.object(forKey: Keys.hideFromScreenSharing) == nil
+            || defaults.bool(forKey: Keys.hideFromScreenSharing)
+        self.keepPanelOpenAfterPaste = defaults.bool(forKey: Keys.keepPanelOpenAfterPaste)
+        self.statusItemLeftClick = StatusItemClickAction(rawValue: defaults.string(forKey: Keys.statusItemLeftClick) ?? "")
+            ?? .panel
         let storedRetention = defaults.integer(forKey: Keys.retentionDays)
         self.retentionDays = Self.retentionChoices.contains(storedRetention) ? storedRetention : 0
         self.agentAPIEnabled = defaults.bool(forKey: Keys.agentAPIEnabled)

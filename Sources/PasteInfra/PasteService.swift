@@ -9,6 +9,14 @@ import UniformTypeIdentifiers
 public protocol PasteExecuting: AnyObject {
     func write(_ item: ClipItem, plainText: Bool)
     func paste(into application: NSRunningApplication?) async throws
+    /// 粘贴完把光标往左移几个字符（片段里的 `{cursor}`）；默认实现不管光标
+    func paste(into application: NSRunningApplication?, cursorBack: Int) async throws
+}
+
+extension PasteExecuting {
+    public func paste(into application: NSRunningApplication?, cursorBack: Int) async throws {
+        try await paste(into: application)
+    }
 }
 
 @MainActor
@@ -29,6 +37,11 @@ public final class PasteService: PasteExecuting {
 
     /// 写入剪贴板后回调（用于让监听器跳过自己写入的变化）
     public var onWrite: (() -> Void)?
+    /// 一次 ⌘V 真正发出去之后回调，带上刚才写出去的那张卡片。
+    /// 面板、粘贴队列、Agent 接口都经由这里粘贴，「常用」排序因此在同一个地方记数
+    public var onPasteCompleted: ((UUID) -> Void)?
+    /// 最近一次写到剪贴板的卡片；⌘V 成功后用它回调 onPasteCompleted
+    private var lastWrittenItemID: UUID?
 
     private let imageStore: ImageStore
 
@@ -90,6 +103,7 @@ public final class PasteService: PasteExecuting {
 
     /// 直接写一段纯文本（合并复制等）
     public func writeText(_ text: String) {
+        lastWrittenItemID = nil
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(text, forType: .string)
@@ -99,6 +113,7 @@ public final class PasteService: PasteExecuting {
     /// PasteLite 自己不会记录，遵循 nspasteboard 约定的其它剪贴板工具也会跳过。
     /// 不能直接写 `NSPasteboard.general`——那样会绕过 `onWrite`，被自己的监听器记成一张卡片并同步上云。
     public func writeSensitiveText(_ text: String) {
+        lastWrittenItemID = nil
         let board = NSPasteboard.general
         board.clearContents()
         board.declareTypes([.string,
@@ -136,6 +151,7 @@ public final class PasteService: PasteExecuting {
         DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
             self?.promises.removeAll { $0 === delegate }
         }
+        lastWrittenItemID = item.id
         onWrite?()
         return true
     }
@@ -168,27 +184,53 @@ public final class PasteService: PasteExecuting {
     private var promises: [FilePromiseDelegate] = []
 
     public func write(_ item: ClipItem, plainText: Bool) {
+        lastWrittenItemID = item.id
         Self.write(to: .general, item: item, imageStore: imageStore, plainText: plainText)
         onWrite?()
     }
 
     public func paste(into application: NSRunningApplication?) async throws {
+        try await paste(into: application, cursorBack: 0)
+    }
+
+    /// - Parameter cursorBack: 粘贴完把光标往左移几个字符（片段里的 `{cursor}`）。最多 200，免得手误写了成千上万个
+    public func paste(into application: NSRunningApplication?, cursorBack: Int) async throws {
         guard AXIsProcessTrusted() else { throw PasteError.accessibilityDenied }
         guard let application else { throw PasteError.noTargetApplication }
 
-        application.activate(from: .current, options: [])
+        // 目标应用本来就是前台（面板没有抢到激活时）：不用再激活一次
+        if !Self.isFrontmost(application) { application.activate(from: .current, options: []) }
 
-        // 等待目标应用真正成为前台，再发送按键；最多等 0.6 s
-        for _ in 0..<20 {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier { break }
-            try await Task.sleep(nanoseconds: 30_000_000)
+        // 等目标应用真正成为前台，再发送按键；最多等 0.6 s。
+        // 每 10ms 看一次：原来 30ms 一次，激活完了平均还要多等十几毫秒
+        for attempt in 0..<60 {
+            if Self.isFrontmost(application) { break }
+            // 等了一半还没动静（偶尔有别的应用抢在中间激活了）：再要一次
+            if attempt == 30 { application.activate(from: .current, options: []) }
+            try await Task.sleep(nanoseconds: 10_000_000)
         }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier else {
+        guard Self.isFrontmost(application) else {
             throw PasteError.noTargetApplication
         }
-        try await Task.sleep(nanoseconds: 60_000_000)
+        // 刚成为前台时它的窗口还没接管键盘焦点，稍等一下再发，否则这一下 ⌘V 会丢
+        try await Task.sleep(nanoseconds: 35_000_000)
         Self.postCommandV()
         Log.paste.debug("posted ⌘V to \(application.bundleIdentifier ?? "?", privacy: .public)")
+        if let id = lastWrittenItemID { onPasteCompleted?(id) }
+        let steps = min(max(cursorBack, 0), Self.maxCursorSteps)
+        guard steps > 0 else { return }
+        // 等目标应用把粘贴的内容消化完再移光标；逐个发 ←，中间留一点间隔
+        try await Task.sleep(nanoseconds: 120_000_000)
+        for _ in 0..<steps {
+            Self.postArrowLeft()
+            try await Task.sleep(nanoseconds: 8_000_000)
+        }
+    }
+
+    static let maxCursorSteps = 200
+
+    nonisolated private static func isFrontmost(_ application: NSRunningApplication) -> Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier
     }
 
     static func postCommandV() {
@@ -200,6 +242,17 @@ public final class PasteService: PasteExecuting {
         }
         if let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) {
             up.flags = .maskCommand
+            up.post(tap: .cgAnnotatedSessionEventTap)
+        }
+    }
+
+    static func postArrowLeft() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let key = CGKeyCode(kVK_LeftArrow)
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) {
+            down.post(tap: .cgAnnotatedSessionEventTap)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) {
             up.post(tap: .cgAnnotatedSessionEventTap)
         }
     }

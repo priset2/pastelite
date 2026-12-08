@@ -7,6 +7,9 @@ import PasteInfra
 private final class ScrollMetrics {
     var offset: CGFloat = 0
     var width: CGFloat = 1200
+    /// 屏幕上看得见的是第几张到第几张（按卡片流里的序号）
+    var first = -1
+    var last = -1
 }
 
 private struct ScrollOffsetKey: PreferenceKey {
@@ -16,10 +19,9 @@ private struct ScrollOffsetKey: PreferenceKey {
 
 public struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var searchFocused: Bool
-    @State private var appeared = false
     @State private var metrics = ScrollMetrics()
-    private var progress: Double { viewModel.presenceProgress }
     @Namespace private var chipNamespace
     @State private var isCreatingCategory = false
     @State private var newCategoryName = ""
@@ -35,7 +37,17 @@ public struct PanelView: View {
         ZStack(alignment: .top) {
             // 面板玻璃底
             Color.clear
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .tuned(PanelTuning.glassBackground) {
+                    $0.liquidGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                }
+                .tuned(!PanelTuning.glassBackground) {
+                    // 量性能时的替身：不用玻璃，用一块不透明的底
+                    $0.background(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(Color(nsColor: .windowBackgroundColor))
+                            .ignoresSafeArea()
+                    )
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 28, style: .continuous)
                         .strokeBorder(
@@ -48,9 +60,12 @@ public struct PanelView: View {
                 .ignoresSafeArea()
 
             content
-                .glassContainer(spacing: 6)
-                .blur(radius: viewModel.previewEntry == nil ? 0 : 2)
-                .scaleEffect(viewModel.previewEntry == nil ? 1 : 0.985)
+                // 预览打开时压暗、微缩
+                // 只在预览打开时加这些修饰符。常驻一个 blur(radius: 0) 会让整块内容每帧都走一遍离屏渲染，
+                // 面板明明静止着也在不停重画
+                .tuned(PanelTuning.contentEffects && viewModel.previewEntry != nil) {
+                    $0.blur(radius: 2).scaleEffect(0.985)
+                }
                 .animation(Motion.ambient, value: viewModel.previewEntry?.id)
 
             if viewModel.previewEntry != nil {
@@ -85,16 +100,9 @@ public struct PanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 预览遮罩会 ignoresSafeArea 铺满窗口；统一裁成面板圆角，避免露出直角磨砂底
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        // 弹出/收起：缩放 + 上浮 + 清晰度一起插值，窗口本身直接上屏
-        .scaleEffect(0.94 + 0.06 * progress, anchor: .bottom)
-        .offset(y: (1 - progress) * 26)
-        .opacity(min(1, progress * 1.9))
-        .blur(radius: (1 - progress) * 8)
-        .animation(progress > 0 ? Motion.reveal : Motion.exit, value: progress)
-        .onAppear {
-            searchFocused = true
-            if progress > 0 { withAnimation(Motion.reveal) { appeared = true } }
-        }
+        // 进场、退场（淡入 + 上浮）在窗口层做：只动窗口的透明度和位置，由系统合成，
+        // 这里的 SwiftUI 内容一帧都不用重画。以前让内容自己缩放、模糊、逐张错开，每一帧都要整棵树重新光栅化
+        .onAppear { searchFocused = true }
         .alert("重命名板块", isPresented: Binding(
             get: { renamingCategory != nil },
             set: { if !$0 { renamingCategory = nil } }
@@ -108,12 +116,18 @@ public struct PanelView: View {
             }
             Button("取消", role: .cancel) { renamingCategory = nil }
         }
-        .onChange(of: progress) { _, value in
-            if value > 0 {
-                withAnimation(Motion.reveal) { appeared = true }
+        .confirmationDialog("确定清空废纸篓？", isPresented: $viewModel.isConfirmingEmptyTrash,
+                            titleVisibility: .visible) {
+            Button("清空废纸篓", role: .destructive) { viewModel.emptyTrash() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("废纸篓里的卡片会被彻底删除，无法恢复。")
+        }
+        .onChange(of: viewModel.isPresented) { _, presented in
+            if presented {
                 searchFocused = true
             } else {
-                appeared = false
+                // 收起时清掉面板里没做完的事，下次打开是干净的
                 searchFocused = false
                 isCreatingCategory = false
                 newCategoryName = ""
@@ -145,20 +159,31 @@ public struct PanelView: View {
             onRequestState: { viewModel.readConsentState() },
             onPasteAsFile: {
                 if case .clip(let item) = entry { viewModel.pasteAsFile(item) }
-            }
+            },
+            onCopyText: { text in viewModel.copyText(text) },
+            onPinFloating: {
+                if case .clip(let item) = entry { viewModel.toggleFloatingPin(item) }
+            },
+            onLiveChange: { viewModel.previewValueChanged() }
         )
     }
 
     private var content: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Spacer(minLength: 0)
-                searchBar
-                aiEntryButton
-                Spacer(minLength: 0)
+            // 玻璃容器只包顶部这一排真正是玻璃的小件。以前包的是整块内容：
+            // 卡片流每滚一帧，整块内容都得在容器的离屏层里重画一遍
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    mainWindowButton
+                    searchBar
+                    aiEntryButton
+                    Spacer(minLength: 0)
+                }
+                categoryBar
+                    .padding(.horizontal, 32)
             }
-            categoryBar
-                .padding(.horizontal, 32)
+            .tuned(PanelTuning.glassContainer) { $0.glassContainer(spacing: 6) }
             cards
         }
         .padding(.vertical, 18)
@@ -255,6 +280,24 @@ public struct PanelView: View {
         .animation(Motion.quick, value: searchFocused)
     }
 
+    /// 主界面入口：和右边的 AI 按钮一左一右，把搜索框夹在中间。按下去先收起面板，再亮出主窗口
+    private var mainWindowButton: some View {
+        Button {
+            viewModel.openMainWindow()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "macwindow").font(.system(size: 12, weight: .semibold))
+                Text("主界面").font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(.primary.opacity(0.78))
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
+        }
+        .buttonStyle(.plain)
+        .help("打开主界面：状态、统计、最近记录，以及设置和统计的入口")
+    }
+
     private var aiEntryButton: some View {
         Button {
             viewModel.openAIChat()
@@ -303,10 +346,29 @@ public struct PanelView: View {
                     }
                 }
 
+                if viewModel.count(for: .frequentlyUsed) > 0 {
+                    chip(title: "常用", color: Palette.ai, symbol: "chart.bar.fill",
+                         isSelected: viewModel.filter == .frequentlyUsed) {
+                        viewModel.select(.frequentlyUsed)
+                    }
+                }
+
                 if viewModel.count(for: .actions) > 0 {
                     chip(title: "动作", color: Palette.action, symbol: "slider.horizontal.3",
                          isSelected: viewModel.filter == .actions) {
                         viewModel.select(.actions)
+                    }
+                }
+
+                // 废纸篓：有东西可找，或者正看着它的时候才出现
+                if viewModel.count(for: .trash) > 0 || viewModel.isShowingTrash {
+                    chip(title: viewModel.isShowingTrash ? "废纸篓" : "废纸篓 \(viewModel.count(for: .trash))",
+                         color: Color(nsColor: .systemGray), symbol: "trash",
+                         isSelected: viewModel.isShowingTrash) {
+                        viewModel.select(.trash)
+                    }
+                    .contextMenu {
+                        Button("清空废纸篓…", role: .destructive) { viewModel.requestEmptyTrash() }
                     }
                 }
 
@@ -419,61 +481,9 @@ public struct PanelView: View {
                         emptyState
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
-                    ForEach(Array(viewModel.filteredEntries.enumerated()), id: \.element.id) { index, entry in
-                        ClipCard(
-                            entry: entry,
-                            state: viewModel.state(for: entry),
-                            index: index,
-                            isSelected: viewModel.selection == entry.id,
-                            onHover: { viewModel.hoverSelect(entry.id) },
-                            onSelect: { extending in viewModel.select(entry.id, extending: extending) },
-                            onActivate: { viewModel.activate(entry) },
-                            onPreview: { viewModel.select(entry.id); viewModel.openPreview() },
-                            onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
-                            onPastePlain: { if case .clip(let item) = entry { viewModel.paste(item, plainText: true) } },
-                            onPasteTransform: { transform in
-                                if case .clip(let item) = entry { viewModel.paste(item, transform: transform) }
-                            },
-                            onPin: { viewModel.togglePin(entry) },
-                            onDelete: { viewModel.delete(entry) },
-                            onAskAI: { template in
-                                if case .clip(let item) = entry { viewModel.askAI(template, item: item) }
-                            },
-                            stackPosition: viewModel.stackPosition(for: entry),
-                            onAddToStack: {
-                                viewModel.addToStack(entry)
-                            },
-                            onRemoveFromStack: {
-                                if case .clip(let item) = entry { viewModel.removeFromStack(item) }
-                            },
-                            category: viewModel.category(for: entry),
-                            allCategories: viewModel.categories,
-                            onToggleCategory: { category in
-                                if case .clip(let item) = entry { viewModel.toggle(category, for: item) }
-                            },
-                            onToggleSnippet: {
-                                if case .clip(let item) = entry { viewModel.toggleSnippet(item) }
-                            },
-                            onToggleSecret: {
-                                if case .clip(let item) = entry { viewModel.toggleSecret(item) }
-                            },
-                            markedCount: viewModel.markedIDs.count,
-                            onMergeCopy: { viewModel.copyMerged() },
-                            onAddMarkedToStack: { viewModel.addMarkedToStack() },
-                            onDeleteMarked: { viewModel.deleteMarked() },
-                            onPasteAsFile: {
-                                if case .clip(let item) = entry { viewModel.pasteAsFile(item) }
-                            },
-                            singleClickPastes: viewModel.settings.singleClickPastes
-                        )
-                        .id(entry.id)
-                        .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 14)
-                        .animation(Motion.softSpring.delay(Double(min(index, 8)) * 0.022), value: appeared)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .bottom).combined(with: .opacity),
-                            removal: .scale(scale: 0.9).combined(with: .opacity)
-                        ))
+                    // 只按 id 列表枚举：卡片本身是懒加载的，屏幕外的那一两千张不用每次求值都构造一遍
+                    ForEach(viewModel.filteredIDs, id: \.self) { id in
+                        card(id)
                     }
                 }
                 .padding(.horizontal, 32)
@@ -487,7 +497,13 @@ public struct PanelView: View {
                                         value: geo.frame(in: .named("panelScroll")).minX)
                     }
                 )
-                .animation(Motion.spring, value: viewModel.filteredEntries.map(\.id))
+                // 列表变了（新增、删除）时卡片滑动就位。用序号判断，不用每次求值都把全部卡片 id 拼一遍
+                .animation(Motion.spring, value: viewModel.listRevision)
+                // 搜索时卡片把命中的词标出来
+                .environment(\.highlightTerms, viewModel.highlightTerms)
+                .onAppear { prefetchAroundVisible(force: true) }
+                // 新复制、删除、切换分类之后，屏幕上和屏幕边上的卡片都换人了
+                .onChange(of: viewModel.listRevision) { prefetchAroundVisible(force: true) }
             }
             .coordinateSpace(name: "panelScroll")
             .background(ScrollOriginReset(token: viewModel.displayToken))
@@ -499,7 +515,12 @@ public struct PanelView: View {
                 }
             )
             .onPreferenceChange(ScrollOffsetKey.self) { offset in
+                let moved = abs(-offset - metrics.offset) > 0.5
                 metrics.offset = -offset
+                // 卡片从静止的指针底下滑过时不算「鼠标移到了这张卡上」：
+                // 否则每滑过一张就换一次选中项、起一轮弹簧动画，滑动就是一顿一顿的
+                if moved { viewModel.noteScrolling() }
+                prefetchAroundVisible()
             }
             .onContinuousHover { phase in
                 if case .active = phase { viewModel.allowHoverSelection() }
@@ -521,6 +542,111 @@ public struct PanelView: View {
         }
     }
 
+    /// 卡片间距是 22，卡片宽 200，首张前面留 32；滚过的距离换算成序号，就知道屏幕上是第几张到第几张
+    private static let cardPitch: CGFloat = 222
+    private static let leadingInset: CGFloat = 32
+
+    /// 屏幕两边各多备几张：还没滚到就画好，滚进来时第一帧直接是现成的位图，不在滑动途中现画
+    private func prefetchAroundVisible(force: Bool = false) {
+        let count = viewModel.filteredIDs.count
+        guard count > 0, metrics.width > 0 else { return }
+        let scrolled = metrics.offset - Self.leadingInset
+        let first = max(0, Int(scrolled / Self.cardPitch))
+        let last = min(count - 1, Int((scrolled + metrics.width) / Self.cardPitch))
+        guard force || first != metrics.first || last != metrics.last else { return }
+        metrics.first = first
+        metrics.last = last
+
+        let lead = 6
+        let entries = viewModel.filteredEntries
+        // 先屏幕上的，再两边紧挨着的，一层一层往外
+        let outside = max(0, first - lead)..<min(count, last + 1 + lead)
+        let order = outside.filter { first...last ~= $0 }
+            + outside.filter { !(first...last ~= $0) }
+                .sorted { abs($0 - (first + last) / 2) < abs($1 - (first + last) / 2) }
+        CardBitmap.prefetch(order.map {
+            CardBitmap.prefetchSource(index: $0, entry: entries[$0], category: viewModel.category(for: entries[$0]),
+                            terms: viewModel.highlightTerms, dark: colorScheme == .dark)
+        })
+    }
+
+    /// 列表里的一张卡片
+    @ViewBuilder
+    private func card(_ id: String) -> some View {
+        // 这个 id 刚被筛掉：这一帧先不画，列表稳定后它就不会再出现在 id 列表里
+        if let slot = viewModel.card(at: id) {
+            let index = slot.index
+            let entry = slot.entry
+            ClipCard(
+                entry: entry,
+                state: viewModel.state(for: entry),
+                index: index,
+                isSelected: viewModel.selection == entry.id,
+                onHover: { viewModel.hoverSelect(entry.id) },
+                onSelect: { extending in viewModel.select(entry.id, extending: extending) },
+                onActivate: { viewModel.activate(entry) },
+                onPreview: { viewModel.select(entry.id); viewModel.openPreview() },
+                onCopy: { if case .clip(let item) = entry { viewModel.copy(item) } },
+                onPastePlain: { if case .clip(let item) = entry { viewModel.paste(item, plainText: true) } },
+                onPasteTransform: { transform in
+                    if case .clip(let item) = entry { viewModel.paste(item, transform: transform) }
+                },
+                onPin: { viewModel.togglePin(entry) },
+                onDelete: { viewModel.delete(entry) },
+                onAskAI: { template in
+                    if case .clip(let item) = entry { viewModel.askAI(template, item: item) }
+                },
+                stackPosition: viewModel.stackPosition(for: entry),
+                onAddToStack: {
+                    viewModel.addToStack(entry)
+                },
+                onRemoveFromStack: {
+                    if case .clip(let item) = entry { viewModel.removeFromStack(item) }
+                },
+                category: viewModel.category(for: entry),
+                allCategories: viewModel.categories,
+                onToggleCategory: { category in
+                    if case .clip(let item) = entry { viewModel.toggle(category, for: item) }
+                },
+                onToggleSnippet: {
+                    if case .clip(let item) = entry { viewModel.toggleSnippet(item) }
+                },
+                onToggleSecret: {
+                    if case .clip(let item) = entry { viewModel.toggleSecret(item) }
+                },
+                markedCount: viewModel.markedIDs.count,
+                onMergeCopy: { viewModel.copyMerged() },
+                onAddMarkedToStack: { viewModel.addMarkedToStack() },
+                onDeleteMarked: { viewModel.deleteMarked() },
+                onPasteAsFile: {
+                    if case .clip(let item) = entry { viewModel.pasteAsFile(item) }
+                },
+                singleClickPastes: viewModel.settings.singleClickPastes,
+                isTrashed: viewModel.isShowingTrash,
+                onRestore: {
+                    if case .clip(let item) = entry { viewModel.restore(item) }
+                },
+                onDeletePermanently: {
+                    if case .clip(let item) = entry { viewModel.deletePermanently(item) }
+                },
+                onToggleFloating: {
+                    if case .clip(let item) = entry { viewModel.toggleFloatingPin(item) }
+                },
+                isFloatingPinned: viewModel.isFloatingPinned(entry),
+                onAdjustSlider: { number in
+                    // 鼠标拖卡片里的滑条：先选中这张，再实时生效
+                    viewModel.select(entry.id)
+                    if let def = entry.definition { viewModel.applyLive(definition: def, value: .number(number)) }
+                },
+            )
+            .id(entry.id)
+            .transition(.asymmetric(
+                insertion: .move(edge: .bottom).combined(with: .opacity),
+                removal: .scale(scale: 0.9).combined(with: .opacity)
+            ))
+        }
+    }
+
     private var emptyState: some View {
         Text(emptyTitle)
             .font(.system(size: 15, weight: .medium, design: .rounded))
@@ -531,7 +657,12 @@ public struct PanelView: View {
 
     private var emptyTitle: String {
         if !viewModel.query.isEmpty { return "没有匹配的卡片" }
-        return viewModel.filter == .stack ? "队列是空的" : "暂无记录"
+        switch viewModel.filter {
+        case .stack: return "队列是空的"
+        case .trash: return "废纸篓是空的"
+        case .frequentlyUsed: return "还没有粘贴过的卡片"
+        default: return "暂无记录"
+        }
     }
 }
 

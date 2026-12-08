@@ -31,6 +31,9 @@ public enum SyncMerge {
             if let existing = byFingerprint[key] {
                 var merged = existing
                 if item.isPinned { merged.isPinned = true }
+                // 粘贴次数各记各的，合并时取大者：两台设备都粘过也不重复计数
+                if (item.useCount ?? 0) > (merged.useCount ?? 0) { merged.useCount = item.useCount }
+                if let used = item.lastUsedAt, used > (merged.lastUsedAt ?? .distantPast) { merged.lastUsedAt = used }
                 byFingerprint[key] = merged
             } else {
                 byFingerprint[key] = item

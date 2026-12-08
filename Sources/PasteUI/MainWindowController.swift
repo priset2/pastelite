@@ -24,6 +24,7 @@ public final class MainWindowController {
         let hosting = NSHostingView(rootView: content.ignoresSafeArea(.container, edges: .top))
         hosting.sizingOptions = []
         window.contentView = hosting
+        WindowPrivacy.apply(window)
         ScreenTargeting.center(window, preferredName: settings?.preferredScreenName)
     }
 

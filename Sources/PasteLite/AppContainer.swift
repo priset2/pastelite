@@ -46,6 +46,7 @@ final class AppContainer {
         actionStore = JSONActionStore(directory: support)
         tombstoneStore = TombstoneStore(directory: support)
         repository = HistoryRepository(store: historyStore, actionStore: actionStore, tombstoneStore: tombstoneStore,
+                                       trashStore: JSONFileStore(fileURL: support.appendingPathComponent("trash.json")),
                                        imageStore: imageStore, limit: settings.historyLimit,
                                        retentionDays: settings.retentionDays)
         pasteService = PasteService(imageStore: imageStore)
@@ -75,6 +76,11 @@ final class AppContainer {
         registry.register(SceneModule(registry: registry))
 
         pasteService.onWrite = { [watcher] in watcher.sync() }
+        // 每次 ⌘V 真正发出去之后记一次使用，「常用」排序靠它
+        pasteService.onPasteCompleted = { [repository] id in repository.markUsed(id) }
+
+        // 屏幕共享、录屏时不显示窗口内容（设置 → 隐私）
+        WindowPrivacy.configure(settings)
 
         settings.$historyLimit
             .dropFirst()
@@ -163,6 +169,14 @@ final class AppContainer {
         )
         viewModel.onOpenAIChat = { [weak self] in self?.aiChatController.show() }
         viewModel.onOpenStack = { [weak self] in self?.stackWindow.show() }
+        viewModel.onOpenMainWindow = { [weak self] in
+            // 两个窗口不能叠在一起：面板先走，主窗口再亮出来
+            self?.panelController.hide()
+            self?.mainWindowController.show()
+        }
+        viewModel.onPinFloating = { [weak self] item in self?.pinnedCards.pin(item) ?? false }
+        viewModel.onUnpinFloating = { [weak self] item in self?.pinnedCards.unpin(item.id) }
+        viewModel.isFloatingPinned = { [weak self] id in self?.pinnedCards.isPinned(id) ?? false }
         viewModel.onAskAI = { [weak self] template, content in
             self?.aiChatController.show(template: template, content: content)
         }
@@ -173,6 +187,18 @@ final class AppContainer {
         let controller = PanelController(viewModel: panelViewModel, pasteService: pasteService, ruleStore: ruleStore)
         controller.onWillShow = { [watcher] in watcher.captureNow() }
         return controller
+    }()
+
+    // MARK: - 悬浮置顶
+
+    /// 钉在屏幕最前的卡片。位置和卡片 id 存在 pinned.json，重启后恢复（Secret 卡片除外）
+    private(set) lazy var pinnedCards: PinnedCardsController = {
+        PinnedCardsController(
+            repository: repository,
+            store: JSONFileStore(fileURL: AppPaths.applicationSupport.appendingPathComponent("pinned.json")),
+            makeWindow: PinnedCardsController.windowFactory(pasteService: pasteService, ruleStore: ruleStore,
+                                                            settings: settings, imageStore: imageStore)
+        )
     }()
 
     // MARK: - 粘贴队列

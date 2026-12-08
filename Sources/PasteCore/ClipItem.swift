@@ -80,6 +80,10 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
     /// Secret 内容在磁盘上的 AES-GCM 密文；内存中解码后清空
     public var secretPayload: Data?
 
+    /// 粘贴过的次数与最近一次粘贴的时间，用于「常用」排序。旧数据没有这两个字段
+    public var useCount: Int?
+    public var lastUsedAt: Date?
+
     public init(
         id: UUID = UUID(),
         createdAt: Date = Date(),
@@ -103,7 +107,9 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         ocrText: String? = nil,
         isSecret: Bool? = nil,
         isSnippet: Bool? = nil,
-        secretPayload: Data? = nil
+        secretPayload: Data? = nil,
+        useCount: Int? = nil,
+        lastUsedAt: Date? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -128,12 +134,15 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         self.isSecret = isSecret
         self.isSnippet = isSnippet
         self.secretPayload = secretPayload
+        self.useCount = useCount
+        self.lastUsedAt = lastUsedAt
     }
 
     /// 非可选访问入口
     public var categoryList: [String] { categoryIDs ?? [] }
     public var secret: Bool { isSecret ?? false }
     public var snippet: Bool { isSnippet ?? false }
+    public var timesUsed: Int { useCount ?? 0 }
     /// 卡片上可以展示的正文；Secret 卡片默认遮罩
     public var displayBody: String { secret ? "••••••••" : body }
 
@@ -236,11 +245,25 @@ public struct ClipItem: Identifiable, Hashable, Codable, Sendable {
         }
     }
 
-    /// 便于搜索的全文；Secret 卡片不把正文交给搜索索引
+    /// 便于搜索的全文；Secret 卡片不把正文交给搜索索引。
+    /// 底部说明只取有意义的部分——字数统计要是也参与匹配，搜「字符」或某个数字会把所有卡片都翻出来
     public var searchableText: String {
+        let extra = searchableFooter
         if secret {
-            return [headline, footer, sourceName ?? ""].joined(separator: "\n")
+            return [headline, extra, sourceName ?? ""].joined(separator: "\n")
         }
-        return [body, footer, sourceName ?? "", ocrText ?? ""].joined(separator: "\n")
+        return [body, extra, sourceName ?? "", ocrText ?? ""].joined(separator: "\n")
+    }
+
+    /// 底部说明里值得搜索的部分：域名、所在目录、页数、尺寸这类
+    public var searchableFooter: String {
+        switch kind {
+        case .text:
+            return ""
+        case .richText:
+            return (text?.count ?? 0) > 0 ? "保留格式" : footer
+        default:
+            return footer
+        }
     }
 }
