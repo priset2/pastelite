@@ -42,7 +42,7 @@
 
 ```
 GET /v1/health
-→ { "ok": true, "data": { "app": "PasteLite", "version": "0.3.0",
+→ { "ok": true, "data": { "app": "PasteLite", "version": "0.4.0",
       "accessibility": true, "clips": 42, "actions": 18, "recordingPaused": false } }
 ```
 

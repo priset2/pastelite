@@ -196,7 +196,7 @@ scripts/test.sh             # 运行测试（swift-testing）
 
 1. 在 [CHANGELOG.md](CHANGELOG.md) 里把「未发布」小节改成这一版的版本号和日期。
 2. 把 `Resources/Info.plist` 的 `CFBundleShortVersionString` 改成同一个版本号，提交。
-3. `git tag v0.3.0 && git push origin v0.3.0`。
+3. `git tag v0.4.0 && git push origin v0.4.0`。
 4. 到 [Actions](https://github.com/priset2/pastelite/actions) 等 Release 工作流跑完。带 `-` 后缀的标签（如 `v0.3.0-beta.1`）会发布成预发布版。
 
 ## 目录
