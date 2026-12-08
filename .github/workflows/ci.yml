@@ -24,8 +24,8 @@ jobs:
         include:
           - name: Apple Silicon · macOS 26
             runner: macos-26
-          - name: Apple Silicon · macOS 15
-            runner: macos-15
+          # 旧系统上跑不了这个矩阵：液态玻璃的接口（glassEffect 等）只在 macOS 26 的 SDK 里，
+          # macOS 15 的构建机装的是旧 Xcode，编译不过。运行时的兼容由代码里的 #available 判断负责
           - name: Intel · macOS 26
             runner: macos-26-intel
     steps:

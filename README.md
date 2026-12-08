@@ -8,7 +8,7 @@
 
 > 交互形态是一条底部横向卡片流：**剪贴板内容、系统配置、执行状态都是同一种卡片**，粘贴一张卡片等于执行它（例如粘贴「音量 40%」= 把音量调到 40%）。
 
-要求 macOS 14（Sonoma）或更高版本，Apple Silicon 与 Intel 均可。构建只需 Command Line Tools（无需 Xcode）。
+要求 macOS 14（Sonoma）或更高版本，Apple Silicon 与 Intel 均可。构建只需 Command Line Tools（无需 Xcode），但工具链要带 macOS 26 SDK（Command Line Tools 26 或更新）——界面用到的 Liquid Glass 接口从这一版 SDK 才有；在旧系统上运行时会自动回退到普通材质。
 
 ## 下载安装
 
