@@ -7,7 +7,7 @@ PasteLite 的 Windows 移植版：轻量、原生观感的剪贴板工具，核�
 - 安装包体积：自包含 41.8 MB（解压后 97 MB，含 .NET 运行时）；依赖运行时版 10.2 MB。
 - 目前为 **0.1.0**，对标 macOS 版 0.2.0 的核心能力。
 
-> 本目录是 [priset2/pastelite](https://github.com/priset2/pastelite) 仓库里的 Windows 实现；同一仓库根目录是 macOS 版（Swift / SwiftUI），两者共用同一套产品概念，代码互不依赖。
+> 当前仓库由 macOS 版 PasteLite 的工作区拆分而来。macOS 版仍在 `../PasteLite/` 独立维护，本目录只做 Windows 侧。
 
 ## 已实现
 
@@ -44,7 +44,7 @@ docs/PLAN.md              技术选型、分层对应、里程碑与取舍
 
 需要 .NET SDK 8。
 
-```bat
+```bash
 dotnet build src/PasteLite.App/PasteLite.App.csproj
 dotnet test tests/PasteLite.Core.Tests/PasteLite.Core.Tests.csproj
 ```
@@ -54,8 +54,6 @@ dotnet test tests/PasteLite.Core.Tests/PasteLite.Core.Tests.csproj
 ```powershell
 pwsh scripts/publish-win.ps1            # 自包含 + 依赖运行时 两个 zip，输出到 build/
 ```
-
-推送到 `main` 且改动命中 `PasteLite-Windows/**` 时，`.github/workflows/windows.yml` 会在 windows-latest 上编译、跑测试并产出产物。
 
 ## 开发预览
 
@@ -73,11 +71,6 @@ PASTELITE_DATA_DIR=/tmp/pastelite-demo dotnet run --project tools/PasteLite.Shot
 
 - `Ctrl+Shift+V` 打开面板，`Ctrl+Shift+C` 打开粘贴队列。
 - 面板内：方向键选择、Enter 粘贴、Alt+Enter 纯文本、Delete 删除、Esc 收起。
-
-## 安全与隐私
-
-完全离线，不联网、无遥测；剪贴板内容只落本机 `%LOCALAPPDATA%\PasteLite`。密码管理器默认不进历史，Secret 卡片由 DPAPI 加密。
-完整的数据清单、审查结论与已知风险见 [docs/SECURITY.md](docs/SECURITY.md)。
 
 ## 已知限制
 
