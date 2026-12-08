@@ -70,5 +70,13 @@ jobs:
           快捷键：Ctrl+Shift+V 呼出面板，Ctrl+Shift+C 打开粘贴队列。数据目录 %LOCALAPPDATA%\PasteLite，完全离线。
           '@ | Set-Content -Encoding utf8 notes.md
           (Get-Content notes.md) -replace 'VERSION', $env:VER | Set-Content -Encoding utf8 notes.md
-          gh release create $env:TAG "PasteLite-$env:VER-win-x64.zip" "PasteLite-$env:VER-win-x64-fx.zip" "SHA256SUMS.txt" `
-            --repo ${{ github.repository }} --title "PasteLite for Windows $env:VER" --notes-file notes.md
+          $repo = "${{ github.repository }}"
+          $assets = @("PasteLite-$env:VER-win-x64.zip", "PasteLite-$env:VER-win-x64-fx.zip", "SHA256SUMS.txt")
+          gh release view $env:TAG --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # 标签已经发布过（重跑、或先手工建了 release）：覆盖资产，不重复建
+            gh release upload $env:TAG @assets --repo $repo --clobber
+            gh release edit $env:TAG --repo $repo --title "PasteLite for Windows $env:VER" --notes-file notes.md
+          } else {
+            gh release create $env:TAG @assets --repo $repo --title "PasteLite for Windows $env:VER" --notes-file notes.md
+          }
