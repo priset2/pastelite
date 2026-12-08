@@ -1,0 +1,184 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <Styles.Resources>
+    <ResourceDictionary>
+      <Color x:Key="Ink">#191A1C</Color>
+      <Color x:Key="InkSecondary">#5F636B</Color>
+      <Color x:Key="InkTertiary">#969AA3</Color>
+      <Color x:Key="AccentColor">#0A84FF</Color>
+      <SolidColorBrush x:Key="InkBrush" Color="{StaticResource Ink}" />
+      <SolidColorBrush x:Key="InkSecondaryBrush" Color="{StaticResource InkSecondary}" />
+      <SolidColorBrush x:Key="InkTertiaryBrush" Color="{StaticResource InkTertiary}" />
+      <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource AccentColor}" />
+      <SolidColorBrush x:Key="AccentSoftBrush" Color="#1A0A84FF" />
+      <SolidColorBrush x:Key="HairlineBrush" Color="#14000000" />
+      <LinearGradientBrush x:Key="PaperBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+        <GradientStop Offset="0" Color="#FFFFFF" />
+        <GradientStop Offset="1" Color="#F6F7F9" />
+      </LinearGradientBrush>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <!-- 卡片：白色纸面 + 双层阴影，悬停轻抬，选中放大并描蓝边 -->
+  <Style Selector="Border.card">
+    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="Background" Value="{StaticResource PaperBrush}" />
+    <Setter Property="BorderBrush" Value="#0F000000" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="0 1 1 0 #14000000, 0 6 16 -10 #2E000000" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="RenderTransform" Value="scale(1)" />
+    <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.card:pointerover">
+    <Setter Property="RenderTransform" Value="scale(1.016)" />
+    <Setter Property="BoxShadow" Value="0 2 4 0 #1A000000, 0 12 26 -12 #38000000" />
+  </Style>
+
+  <Style Selector="Border.card.selected">
+    <Setter Property="RenderTransform" Value="scale(1.038)" />
+    <Setter Property="BorderBrush" Value="#4D0A84FF" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="0 2 6 0 #1F000000, 0 20 42 -20 #66000000, 0 0 0 3 #140A84FF" />
+  </Style>
+
+  <Style Selector="TextBlock.cardTitle">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource InkSecondaryBrush}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
+  <Style Selector="TextBlock.cardSub">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{StaticResource InkTertiaryBrush}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    <Setter Property="Margin" Value="0,1,0,0" />
+  </Style>
+
+  <Style Selector="TextBlock.cardBody">
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="LineHeight" Value="19" />
+    <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
+  <Style Selector="TextBlock.cardFooter">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{StaticResource InkTertiaryBrush}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
+  <Style Selector="Border.badge">
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.badgeText">
+    <Setter Property="FontSize" Value="9.5" />
+    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+  </Style>
+
+  <!-- 搜索框 -->
+  <Style Selector="TextBox.search">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CaretBrush" Value="{StaticResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    <Setter Property="MinHeight" Value="20" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBox.search /template/ Border">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="TextBox.search:focus /template/ Border">
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+
+  <!-- 胶囊 -->
+  <Style Selector="Button.chip">
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="11,5" />
+    <Setter Property="Background" Value="#0D000000" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{StaticResource InkSecondaryBrush}" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.14" />
+        <BrushTransition Property="Foreground" Duration="0:0:0.14" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.chip:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#1A000000" />
+  </Style>
+
+  <Style Selector="Button.chip.active">
+    <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.chip.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#260A84FF" />
+  </Style>
+
+  <!-- 图标按钮 -->
+  <Style Selector="Button.bar">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+
+  <Style Selector="Button.bar:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#12000000" />
+  </Style>
+
+  <Style Selector="TextBlock.barText">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{StaticResource InkSecondaryBrush}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBlock.hint">
+    <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="Foreground" Value="{StaticResource InkTertiaryBrush}" />
+  </Style>
+
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="15,6" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#2180EE" />
+  </Style>
+</Styles>

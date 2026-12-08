@@ -1,0 +1,26 @@
+PasteLite for Windows 0.1.0
+===========================
+
+启动
+  PasteLite.exe 双击即可。启动后常驻通知区（任务栏右下角），初次运行会弹出面板。
+
+快捷键
+  Ctrl+Shift+V   打开/收起粘贴面板
+  Ctrl+Shift+C   打开粘贴队列
+  面板内：方向键选择、Enter 粘贴、Alt+Enter 纯文本粘贴、Delete 删除、Esc 收起
+
+数据
+  %LOCALAPPDATA%\PasteLite
+    history.json     历史与动作卡
+    categories.json  板块（分类）
+    rules.json       自动化规则
+    stack.json       粘贴队列
+    settings.json    设置
+    Images\          图片附件
+  设置里可查看并打开该目录；整目录拷走即可迁移。
+
+说明
+  这是第一版 Windows 移植（功能对标 macOS PasteLite 的核心部分）。
+  已支持：文本/富文本/链接/图片/文件多类型捕获、板块分类、搜索语法、
+  粘贴队列、动作卡（音量/外观/电源/系统设置/场景）、自动化规则、纯文本规则。
+  未包含：OCR、云端同步、AI/Agent 接口、Secret 解锁（计划中）。

@@ -1,0 +1,47 @@
+name: windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "PasteLite-Windows/**"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "PasteLite-Windows/**"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: PasteLite-Windows
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore
+        run: dotnet restore PasteLite.Windows.sln
+
+      - name: Build
+        run: dotnet build src/PasteLite.App/PasteLite.App.csproj -c Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/PasteLite.Core.Tests/PasteLite.Core.Tests.csproj -c Release --no-restore
+
+      - name: Publish (self-contained)
+        run: dotnet publish src/PasteLite.App/PasteLite.App.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o dist
+
+      - name: Package
+        run: Compress-Archive -Path dist/* -DestinationPath PasteLite-win-x64.zip -CompressionLevel Optimal
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PasteLite-win-x64
+          path: PasteLite-Windows/PasteLite-win-x64.zip
+          retention-days: 14

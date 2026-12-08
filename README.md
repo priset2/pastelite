@@ -232,3 +232,14 @@ ad-hoc 签名每次构建都会变，系统的授权记录跟着失效。建一�
 - 历史存在 JSON 文件里；数据量到几千条之前够用，SQLite + 全文检索在[路线图](docs/ROADMAP.md)里。
 
 其余计划见 [docs/ROADMAP.md](docs/ROADMAP.md)，每个版本的变化见 [CHANGELOG.md](CHANGELOG.md)。
+
+## Windows 版本
+
+同一仓库的 [`PasteLite-Windows/`](PasteLite-Windows/) 是 Windows 实现：纯 C# + Win32 API，界面用 Avalonia/Skia 渲染，与这里的 Swift 版共享同一套产品概念（卡片流、板块、队列、动作卡），代码互不依赖。
+
+- 构建：`dotnet build PasteLite-Windows/src/PasteLite.App/PasteLite.App.csproj`（需要 .NET SDK 8）
+- 测试：`dotnet test PasteLite-Windows/tests/PasteLite.Core.Tests/PasteLite.Core.Tests.csproj`
+- 打包：`pwsh PasteLite-Windows/scripts/publish-win.ps1`
+- 安全与隐私边界：[PasteLite-Windows/docs/SECURITY.md](PasteLite-Windows/docs/SECURITY.md)
+
+Windows 版目前是 0.1.0，尚未在真机上做完整的键鼠验证，欢迎按 [验证清单](PasteLite-Windows/docs/PLAN.md) 反馈问题。

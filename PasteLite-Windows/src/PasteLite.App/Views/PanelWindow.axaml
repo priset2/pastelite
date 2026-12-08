@@ -1,0 +1,143 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:PasteLite.App.Views"
+        x:Class="PasteLite.App.Views.PanelWindow"
+        Width="980" Height="356"
+        CanResize="False" ShowInTaskbar="False" Topmost="True"
+        SystemDecorations="None" Background="Transparent"
+        TransparencyLevelHint="AcrylicBlur"
+        WindowStartupLocation="Manual">
+
+  <Border CornerRadius="26" ClipToBounds="True" BorderThickness="1" BorderBrush="#40FFFFFF"
+          BoxShadow="0 32 80 -28 #66000000, 0 2 10 0 #1F000000">
+    <Border.Background>
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+        <GradientStop Offset="0" Color="#FAFBFCFE" />
+        <GradientStop Offset="0.42" Color="#F7F8FAFB" />
+        <GradientStop Offset="1" Color="#EFF1F4F8" />
+      </LinearGradientBrush>
+    </Border.Background>
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+
+      <!-- 搜索行 -->
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="22,16,18,8">
+        <Border CornerRadius="12" Background="#9EFFFFFF" BorderBrush="#1A000000" BorderThickness="1"
+                Padding="11,0" Height="34" VerticalAlignment="Center">
+          <Grid ColumnDefinitions="Auto,*">
+            <Path Grid.Column="0" Data="{x:Static local:GlyphPaths.Search}" Width="14" Height="14"
+                  Stretch="Uniform" Stroke="#8B8F98" StrokeThickness="1.7"
+                  VerticalAlignment="Center" Margin="0,0,9,0" />
+            <TextBox Grid.Column="1" Name="SearchBox" Classes="search"
+                     Watermark="搜索内容、应用、标签…   kind:image  app:豆包  before:今天"
+                     Text="{Binding Search, Mode=TwoWay}" />
+          </Grid>
+        </Border>
+
+        <Button Grid.Column="1" Classes="bar" Name="SettingsButton" Margin="8,0,0,0" ToolTip.Tip="设置">
+          <Path Data="{x:Static local:GlyphPaths.Gear}" Width="15" Height="15" Stretch="Uniform"
+                Stroke="#6B6E76" StrokeThickness="1.6" />
+        </Button>
+      </Grid>
+
+      <!-- 板块胶囊 -->
+      <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                    Margin="20,2,14,6">
+        <ItemsControl ItemsSource="{Binding Chips}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Orientation="Horizontal" Spacing="6" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Button Classes="chip" Classes.active="{Binding IsActive}" Content="{Binding Display}"
+                      Click="OnChipClick" Tag="{Binding}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+
+      <!-- 卡片流 -->
+      <Grid Grid.Row="2">
+        <ScrollViewer Name="CardScroller" HorizontalScrollBarVisibility="Hidden"
+                      VerticalScrollBarVisibility="Disabled" Padding="22,10,22,6">
+          <ItemsControl ItemsSource="{Binding Cards}" VerticalAlignment="Center">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" Spacing="12" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="card" Classes.selected="{Binding IsSelected}"
+                        Width="228" Height="168" Padding="15,13"
+                        PointerPressed="OnCardPressed">
+                  <Grid RowDefinitions="Auto,*,Auto" RowSpacing="7">
+                    <!-- 头部 -->
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9">
+                      <Border Width="26" Height="26" CornerRadius="8" Background="{Binding AccentTint}"
+                              VerticalAlignment="Center">
+                        <Path Data="{Binding GlyphPath}" Width="15" Height="15" Stretch="Uniform"
+                              Stroke="{Binding Accent}" StrokeThickness="1.7"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Classes="cardTitle" Text="{Binding Title}" />
+                        <TextBlock Classes="cardSub" Text="{Binding KindLabel}" />
+                      </StackPanel>
+                      <Border Grid.Column="2" Classes="badge" IsVisible="{Binding ShowBadge}">
+                        <TextBlock Classes="badgeText" Text="{Binding Badge}" />
+                      </Border>
+                    </Grid>
+
+                    <!-- 正文 -->
+                    <Panel Grid.Row="1">
+                      <Border CornerRadius="9" ClipToBounds="True" IsVisible="{Binding HasThumbnail}">
+                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                      </Border>
+                      <Border Width="44" Height="44" CornerRadius="12" Background="{Binding ColorSwatch}"
+                              IsVisible="{Binding ShowColorSwatch}"
+                              HorizontalAlignment="Left" VerticalAlignment="Center"
+                              BoxShadow="0 4 12 -4 #40000000" />
+                      <TextBlock Classes="cardBody" Text="{Binding Body}" MaxLines="4"
+                                 IsVisible="{Binding !HasThumbnail}" />
+                    </Panel>
+
+                    <!-- 底部 -->
+                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+                      <TextBlock Classes="cardFooter" Text="{Binding Footer}" VerticalAlignment="Bottom" />
+                      <TextBlock Grid.Column="1" Classes="cardFooter" Text="{Binding TimeText}" />
+                    </Grid>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+
+        <TextBlock Text="{Binding EmptyHint}" IsVisible="{Binding IsEmpty}"
+                   Foreground="{StaticResource InkTertiaryBrush}" FontSize="13"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Grid>
+
+      <!-- 底部操作条 -->
+      <Border Grid.Row="3" BorderBrush="#12000000" BorderThickness="0,1,0,0" Padding="22,9">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="hint" VerticalAlignment="Center"
+                     Text="方向键 选择 · Enter 粘贴 · Alt+Enter 纯文本 · Delete 删除" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+            <Button Classes="bar" Name="StackButton" ToolTip.Tip="粘贴队列  Ctrl+Shift+C">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Path Data="{x:Static local:GlyphPaths.Queue}" Width="13" Height="13" Stretch="Uniform"
+                      Stroke="#6B6E76" StrokeThickness="1.7" VerticalAlignment="Center" />
+                <TextBlock Classes="barText" Text="队列" />
+              </StackPanel>
+            </Button>
+            <Button Classes="primary" Content="粘贴" Name="PasteButton" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</Window>

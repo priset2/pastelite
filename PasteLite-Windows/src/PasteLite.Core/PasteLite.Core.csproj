@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>PasteLite.Core</RootNamespace>
+    <AssemblyName>PasteLite.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

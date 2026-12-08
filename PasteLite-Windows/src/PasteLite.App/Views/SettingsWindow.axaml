@@ -1,0 +1,154 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PasteLite.App.Views.SettingsWindow"
+        Title="PasteLite 设置" Width="780" Height="640"
+        Background="#F2F3F6" WindowStartupLocation="CenterScreen"
+        MinWidth="700" MinHeight="520">
+
+  <Window.Styles>
+    <Style Selector="Border.section">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="20,16" />
+      <Setter Property="BorderBrush" Value="#12000000" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="TextBlock.sectionTitle">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+      <Setter Property="Margin" Value="0,0,0,10" />
+    </Style>
+    <Style Selector="TextBlock.rowLabel">
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.rowHint">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{StaticResource InkTertiaryBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </Window.Styles>
+
+  <ScrollViewer Padding="20,18">
+    <StackPanel Spacing="14">
+
+      <StackPanel Orientation="Horizontal" Spacing="10" Margin="4,0,0,4">
+        <TextBlock Text="PasteLite" FontSize="20" FontWeight="Bold" Foreground="{StaticResource InkBrush}" />
+        <TextBlock Text="设置" FontSize="13" Foreground="{StaticResource InkTertiaryBrush}"
+                   VerticalAlignment="Bottom" Margin="0,0,0,4" />
+      </StackPanel>
+
+      <!-- 通用 -->
+      <Border Classes="section">
+        <StackPanel Spacing="12">
+          <TextBlock Classes="sectionTitle" Text="通用" />
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="历史条数上限" />
+              <TextBlock Classes="rowHint" Text="超过后从最旧的非置顶卡片开始淘汰" />
+            </StackPanel>
+            <NumericUpDown Grid.Column="1" Name="HistoryLimit" Minimum="20" Maximum="5000" Increment="20"
+                           Width="140" FormatString="0" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="保留天数" />
+              <TextBlock Classes="rowHint" Text="0 表示不按时间淘汰；置顶卡片不受影响" />
+            </StackPanel>
+            <NumericUpDown Grid.Column="1" Name="RetentionDays" Minimum="0" Maximum="3650" Increment="1"
+                           Width="140" FormatString="0" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="粘贴时默认使用纯文本" />
+              <TextBlock Classes="rowHint" Text="去掉网页样式与富文本格式，Alt+Enter 可临时覆盖" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" Name="PlainToggle" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="复制后自动加入粘贴队列" />
+              <TextBlock Classes="rowHint" Text="新复制的内容同时进入 Ctrl+Shift+C 的队列" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" Name="AutoStackToggle" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="在面板里显示动作卡片" />
+              <TextBlock Classes="rowHint" Text="音量、深色模式、场景等可执行卡片" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" Name="ActionsToggle" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="开机自动启动" />
+              <TextBlock Classes="rowHint" Name="LaunchHint" Text="写入当前用户的启动项，不需要管理员" />
+            </StackPanel>
+            <ToggleSwitch Grid.Column="1" Name="LaunchToggle" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- 快捷键 -->
+      <Border Classes="section">
+        <StackPanel Spacing="12">
+          <TextBlock Classes="sectionTitle" Text="快捷键" />
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="呼出面板" />
+              <TextBlock Classes="rowHint" Text="Windows 推荐 Ctrl+Shift+V，避开系统占用的 Win+V" />
+            </StackPanel>
+            <TextBox Grid.Column="1" Name="PanelHotkey" Width="200" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel>
+              <TextBlock Classes="rowLabel" Text="打开粘贴队列" />
+              <TextBlock Classes="rowHint" Text="队列里的卡片按顺序粘贴，可拖动调整" />
+            </StackPanel>
+            <TextBox Grid.Column="1" Name="StackHotkey" Width="200" />
+          </Grid>
+          <TextBlock Classes="rowHint" Name="HotkeyStatus" />
+        </StackPanel>
+      </Border>
+
+      <!-- 板块 -->
+      <Border Classes="section">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="sectionTitle" Text="板块" />
+          <TextBlock Classes="rowHint" Text="板块里的卡片会自动置顶，不会被历史限额淘汰" />
+          <StackPanel Name="CategoryPanel" Spacing="6" />
+          <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
+            <TextBox Name="NewCategoryBox" Watermark="新板块名称，例如 工作 / 提示词" />
+            <Button Grid.Column="1" Classes="primary" Content="添加" Name="AddCategoryButton" Margin="8,0,0,0" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- 规则 -->
+      <Border Classes="section">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="sectionTitle" Text="自动化规则" />
+          <TextBlock Classes="rowHint" Text="从指定应用复制的内容自动归档；粘贴到终端时自动转纯文本" />
+          <StackPanel Name="RulesPanel" Spacing="8" />
+        </StackPanel>
+      </Border>
+
+      <!-- 数据 -->
+      <Border Classes="section">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="sectionTitle" Text="数据与关于" />
+          <TextBlock Classes="rowHint" Name="DataPathText" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="ghost" Content="打开数据目录" Name="OpenDataButton" />
+            <Button Classes="ghost" Content="导出备份" Name="ExportButton" />
+          </StackPanel>
+          <TextBlock Classes="rowHint" Name="AboutText" />
+        </StackPanel>
+      </Border>
+
+      <TextBlock Name="StatusText" Classes="rowHint" Margin="4,0,0,8" />
+    </StackPanel>
+  </ScrollViewer>
+</Window>
