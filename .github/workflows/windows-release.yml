@@ -1,0 +1,74 @@
+name: windows-release
+
+# 打 windows-v* 标签时构建并发布 Windows 包：
+#   git tag windows-v0.1.0 && git push origin windows-v0.1.0
+on:
+  push:
+    tags: ["windows-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布到哪个已有的 windows-v* 标签"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      VER: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Test
+        working-directory: PasteLite-Windows
+        run: dotnet test tests/PasteLite.Core.Tests/PasteLite.Core.Tests.csproj -c Release
+
+      - name: Publish (self-contained)
+        working-directory: PasteLite-Windows
+        run: dotnet publish src/PasteLite.App/PasteLite.App.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -o dist-full
+
+      - name: Publish (framework dependent)
+        working-directory: PasteLite-Windows
+        run: dotnet publish src/PasteLite.App/PasteLite.App.csproj -c Release -r win-x64 --self-contained false -p:PublishTrimmed=false -o dist-fx
+
+      - name: Package
+        working-directory: PasteLite-Windows
+        shell: pwsh
+        run: |
+          $ver = $env:TAG -replace '^windows-v', ''
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Compress-Archive -Path dist-full/* -DestinationPath "PasteLite-$ver-win-x64.zip" -CompressionLevel Optimal
+          Compress-Archive -Path dist-fx/* -DestinationPath "PasteLite-$ver-win-x64-fx.zip" -CompressionLevel Optimal
+          Get-FileHash "PasteLite-$ver-win-x64.zip", "PasteLite-$ver-win-x64-fx.zip" -Algorithm SHA256 |
+            ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
+            Set-Content -Encoding ASCII "SHA256SUMS.txt"
+          Get-ChildItem "PasteLite-*.zip", "SHA256SUMS.txt"
+
+      - name: Create release
+        working-directory: PasteLite-Windows
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          @'
+          PasteLite for Windows（.NET 8 + Avalonia，剪贴板/热键/托盘全部走 Win32 API）。
+
+          - `PasteLite-VERSION-win-x64.zip`：自包含，解压即用，不需要装 .NET 运行时。
+          - `PasteLite-VERSION-win-x64-fx.zip`：体积小，需要 .NET 8 Desktop Runtime：https://dotnet.microsoft.com/download/dotnet/8.0
+          - 校验：`certutil -hashfile <zip> SHA256`，与 SHA256SUMS.txt 对比。
+
+          快捷键：Ctrl+Shift+V 呼出面板，Ctrl+Shift+C 打开粘贴队列。数据目录 %LOCALAPPDATA%\PasteLite，完全离线。
+          '@ | Set-Content -Encoding utf8 notes.md
+          (Get-Content notes.md) -replace 'VERSION', $env:VER | Set-Content -Encoding utf8 notes.md
+          gh release create $env:TAG "PasteLite-$env:VER-win-x64.zip" "PasteLite-$env:VER-win-x64-fx.zip" "SHA256SUMS.txt" `
+            --repo ${{ github.repository }} --title "PasteLite for Windows $env:VER" --notes-file notes.md
