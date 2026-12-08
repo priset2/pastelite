@@ -80,16 +80,9 @@ public struct AIChatView: View {
         .padding(.bottom, 10)
     }
 
+    /// 顶部的图标按钮：和图片工作台的工具按钮同款，停上去亮起、按下去缩一下
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(Color.primary.opacity(0.06)))
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help(help)
+        IconToolButton(symbol: symbol, help: help, action: action)
     }
 
     // MARK: - 空状态
@@ -127,7 +120,7 @@ public struct AIChatView: View {
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(Color.primary.opacity(0.06)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                 }
             }
             .frame(maxWidth: 420)
@@ -212,7 +205,7 @@ public struct AIChatView: View {
                             .font(.system(size: 10))
                             .padding(4)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                     .foregroundStyle(.secondary)
                     .offset(x: 6, y: 8)
                     .help("复制这段回答")
@@ -238,7 +231,7 @@ public struct AIChatView: View {
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.06)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressFeedbackButtonStyle())
                 .foregroundStyle(.secondary)
                 .help("把剪贴板文字放进输入框")
 
@@ -262,7 +255,7 @@ public struct AIChatView: View {
                             .frame(width: 28, height: 28)
                             .background(Circle().fill(Color.secondary))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                     .help("停止生成")
                 } else {
                     Button {
@@ -274,9 +267,10 @@ public struct AIChatView: View {
                             .frame(width: 28, height: 28)
                             .background(Circle().fill(viewModel.input.isEmpty ? Color.secondary.opacity(0.5) : Palette.ai))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                     .disabled(viewModel.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .keyboardShortcut(.return, modifiers: .command)
+                    .hoverLift(scale: 1.07)
                     .help("发送（⌘↩）")
                 }
             }

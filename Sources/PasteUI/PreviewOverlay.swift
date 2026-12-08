@@ -20,7 +20,9 @@ struct PreviewOverlay: View {
     let onSplitLinks: () -> Void
     var needsStateRead: Bool = false
     var onRequestState: () -> Void = {}
-    /// 以文件形式粘贴（图片 → PNG，文本 → TXT）
+    /// 保存到指定目录
+    var onSaveToDirectory: (() -> Void)? = nil
+    /// 粘贴为文件：在面板最前面生成一张文件卡片（图片 → PNG，文本 → TXT）
     var onPasteAsFile: (() -> Void)? = nil
     /// 只复制一段文字（识别出的验证码、快递单号）；不进历史
     var onCopyText: ((String) -> Void)? = nil
@@ -99,7 +101,7 @@ struct PreviewOverlay: View {
             } label: {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 18))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressFeedbackButtonStyle())
             .foregroundStyle(.secondary)
         }
     }
@@ -157,8 +159,13 @@ struct PreviewOverlay: View {
                         showQRCode = true
                     }
                 }
+                if entry.canSaveToDisk, let onSaveToDirectory {
+                    IconToolButton(symbol: "square.and.arrow.down", help: "保存到指定目录…（图片 → PNG，文本 → TXT，文件卡片直接拷贝文件）") {
+                        onSaveToDirectory()
+                    }
+                }
                 if entry.canPasteAsFile, let onPasteAsFile {
-                    IconToolButton(symbol: "doc.badge.arrow.up", help: "粘贴为文件（图片 → PNG，文本 → TXT）") {
+                    IconToolButton(symbol: "doc.badge.arrow.up", help: "粘贴为文件：生成一张文件卡片排在最前面（图片 → PNG，文本 → TXT）") {
                         onPasteAsFile()
                     }
                 }
@@ -319,7 +326,7 @@ private struct ActionPreviewContent: View {
                                 .strokeBorder(selected ? accent.opacity(0.65) : .clear, lineWidth: 1)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                 }
             }
             .frame(maxWidth: 460)
@@ -495,7 +502,7 @@ private struct ClipPreviewContent: View {
                         .background(Capsule().fill(Color.accentColor.opacity(0.10)))
                         .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.12), lineWidth: 0.6))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressFeedbackButtonStyle())
                 .help(url.absoluteString)
             }
             if extraction.urls.count > 3 {
@@ -521,7 +528,7 @@ private struct ClipPreviewContent: View {
                     .background(Capsule().fill(Color.accentColor.opacity(0.10)))
                     .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.12), lineWidth: 0.6))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressFeedbackButtonStyle())
             .help(help(for: entity))
             .contextMenu {
                 Button("复制") { onCopyText(entity.value) }
@@ -557,7 +564,12 @@ private struct ClipPreviewContent: View {
     // MARK: - 图片
 
     private var imageBody: some View {
-        ImageWorkbenchView(item: item, onSave: onSaveImage, onCreateText: onCreateText)
+        ImageWorkbenchView(item: item, onSave: onSaveImage, onCreateText: onCreateText, onZoom: {
+            guard let fileName = item.imageFileName else { return }
+            let url = ImageStore(directory: AppPaths.images).url(for: fileName)
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            ImageViewerWindow.show(url: url)
+        })
     }
 
     // MARK: - 颜色 / PDF / 文件
@@ -587,7 +599,23 @@ private struct ClipPreviewContent: View {
         }
     }
 
+    /// 单个文件：上面用系统的快速预览显示内容（文本、图片、音视频、压缩包、各种文档都交给系统），
+    /// 下面是文件名和位置；多个文件只列出名字。文件种类太多，不一种一种自己做预览
     private var fileBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if item.filePaths.count == 1, let path = item.filePaths.first,
+               FileManager.default.fileExists(atPath: path) {
+                QuickLookImageView(url: URL(fileURLWithPath: path))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            }
+            fileList
+                .frame(maxHeight: item.filePaths.count == 1 ? 70 : .infinity)
+        }
+    }
+
+    private var fileList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(item.filePaths, id: \.self) { path in

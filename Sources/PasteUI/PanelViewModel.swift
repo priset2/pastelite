@@ -61,11 +61,12 @@ public final class PanelViewModel: ObservableObject {
     public let registry: ModuleRegistry
     let pasteService: PasteService
 
+    public var onSaveToDirectory: ((ClipItem) -> Void)?
     public var onClose: (() -> Void)?
     /// 粘贴内容卡片：(条目, 是否纯文本)
     public var onPaste: ((ClipItem, Bool) -> Void)?
     /// 以文件形式粘贴（图片 → PNG，文本 → TXT）
-    public var onPasteFile: ((ClipItem) -> Void)?
+
     /// 打开独立的粘贴队列浮窗
     public var onOpenStack: (() -> Void)?
     /// 打开主界面（由 AppContainer 注入：先收起面板，再把主窗口亮出来）
@@ -583,19 +584,53 @@ public final class PanelViewModel: ObservableObject {
     }
 
     /// 以文件形式粘贴：访达、邮件、聊天软件收到的是一个 PNG / TXT 文件。Secret 卡片同样先验证
+    /// 「保存到指定目录…」：弹系统的保存框（贴在面板上），选好地方再写文件。Secret 先验证
+    public func saveToDirectory(_ item: ClipItem) {
+        guard CardEntry.clip(item).canSaveToDisk else {
+            showNotice("这张卡片没有可以保存的文件")
+            return
+        }
+        guard item.secret else {
+            onSaveToDirectory?(item)
+            return
+        }
+        Task { [weak self] in
+            guard let self, await self.authorize(item, action: "保存") else { return }
+            self.onSaveToDirectory?(item)
+        }
+    }
+
+    /// 「粘贴为文件」：把卡片写成文件，在面板最前面新建一张文件卡片并选中它。
+    /// 之后由用户决定往哪儿粘：回车、⌘V 到访达、邮件这类接收文件的窗口。
+    /// Secret 先验证；没有文件形态的卡片（链接、颜色）给出提示
     public func pasteAsFile(_ item: ClipItem) {
-        guard pasteService.canWriteAsFile(item) else {
+        guard pasteService.fileData(for: item) != nil else {
             showNotice("这张卡片不能以文件形式粘贴")
             return
         }
         guard item.secret else {
-            onPasteFile?(item)
+            makeFileCard(from: item)
             return
         }
         Task { [weak self] in
-            guard let self, await self.authorize(item, action: "粘贴") else { return }
-            self.onPasteFile?(item)
+            guard let self, await self.authorize(item, action: "保存为文件") else { return }
+            self.makeFileCard(from: item)
         }
+    }
+
+    private func makeFileCard(from item: ClipItem) {
+        guard let card = pasteService.exportAsFileCard(item) else {
+            showNotice("没能写出文件，请稍后再试")
+            return
+        }
+        let stored = repository.add(card)
+        let id = CardEntry.clip(stored).id
+        // 正在筛选或搜索、新卡片不在当前列表里时，切回「全部」，保证用户看得到它
+        if !filteredEntries.contains(where: { $0.id == id }) { select(.all) }
+        if !filteredEntries.contains(where: { $0.id == id }) { query = "" }
+        selection = id
+        previewEntry = nil
+        showNotice("已在最前面生成文件卡片 · 回车粘贴到访达、邮件等窗口")
     }
 
     /// Secret 卡片使用前的身份验证；非 Secret 卡片直接放行。没通过时给出提示并返回 false

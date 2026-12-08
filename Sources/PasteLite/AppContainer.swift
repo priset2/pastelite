@@ -48,7 +48,7 @@ final class AppContainer {
         repository = HistoryRepository(store: historyStore, actionStore: actionStore, tombstoneStore: tombstoneStore,
                                        trashStore: JSONFileStore(fileURL: support.appendingPathComponent("trash.json")),
                                        imageStore: imageStore, limit: settings.historyLimit,
-                                       retentionDays: settings.retentionDays)
+                                       retentionDays: settings.retentionDays, managedFiles: .standard)
         pasteService = PasteService(imageStore: imageStore)
         watcher = ClipboardWatcher()
         hotkeyManager = HotkeyManager()

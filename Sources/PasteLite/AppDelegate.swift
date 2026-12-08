@@ -26,8 +26,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupStatusItem()
     }
 
+    /// 清理 PasteLite 自己生成的、已经没有任何卡片引用的文件：启动一次，之后每天一次
+    private func startFileCleanup() {
+        let repository = container.repository
+        let removed = repository.purgeUnreferencedFiles()
+        if removed > 0 { Log.storage.notice("清理了 \(removed) 个没有卡片引用的文件") }
+        fileCleanupTask = Task { @MainActor [weak repository] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 86_400_000_000_000)
+                guard !Task.isCancelled, let repository else { return }
+                repository.purgeUnreferencedFiles()
+            }
+        }
+    }
+
+    private var fileCleanupTask: Task<Void, Never>?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         container.repository.load()
+        startFileCleanup()
         // 上次钉在屏幕上的卡片（和它们的位置）一起恢复
         container.pinnedCards.restore()
         // 趁面板还没打开，先在后台把搜索用的拼音索引算好，第一次敲字不用现算

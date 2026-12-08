@@ -157,6 +157,9 @@ public struct PanelView: View {
             onSplitLinks: { if case .clip(let item) = entry { viewModel.splitLinks(item) } },
             needsStateRead: viewModel.previewNeedsStateRead,
             onRequestState: { viewModel.readConsentState() },
+            onSaveToDirectory: {
+                if case .clip(let item) = entry { viewModel.saveToDirectory(item) }
+            },
             onPasteAsFile: {
                 if case .clip(let item) = entry { viewModel.pasteAsFile(item) }
             },
@@ -226,7 +229,8 @@ public struct PanelView: View {
                          fallback: AnyShapeStyle(Palette.stack.opacity(0.12)))
             .overlay(Capsule().strokeBorder(Palette.stack.opacity(0.32), lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
+        .hoverLift()
         .help("粘贴队列")
         .contextMenu {
             Button("粘贴下一张") { viewModel.pasteNextFromStack() }
@@ -266,7 +270,7 @@ public struct PanelView: View {
                 Button { viewModel.query = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressFeedbackButtonStyle())
                 .transition(.scale.combined(with: .opacity))
             }
         }
@@ -294,7 +298,8 @@ public struct PanelView: View {
             .frame(height: 46)
             .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
+        .hoverLift()
         .help("打开主界面：状态、统计、最近记录，以及设置和统计的入口")
     }
 
@@ -311,7 +316,8 @@ public struct PanelView: View {
             .frame(height: 46)
             .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
+        .hoverLift()
         .help("AI 对话（\(viewModel.settings.aiHotkey.displayString)）")
     }
 
@@ -439,7 +445,7 @@ public struct PanelView: View {
                     .frame(width: 26, height: 26)
                     .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressFeedbackButtonStyle())
             .foregroundStyle(.secondary)
             .liquidGlass(in: Capsule(), interactive: true, fallback: AnyShapeStyle(Color.primary.opacity(0.06)))
             .help("新建板块")
@@ -469,7 +475,7 @@ public struct PanelView: View {
             .overlay(Capsule().strokeBorder(Color.primary.opacity(isSelected ? 0 : 0.08), lineWidth: 1))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
         .animation(Motion.snappy, value: isSelected)
     }
 
@@ -620,6 +626,9 @@ public struct PanelView: View {
                 onDeleteMarked: { viewModel.deleteMarked() },
                 onPasteAsFile: {
                     if case .clip(let item) = entry { viewModel.pasteAsFile(item) }
+                },
+                onSaveToDirectory: {
+                    if case .clip(let item) = entry { viewModel.saveToDirectory(item) }
                 },
                 singleClickPastes: viewModel.settings.singleClickPastes,
                 isTrashed: viewModel.isShowingTrash,

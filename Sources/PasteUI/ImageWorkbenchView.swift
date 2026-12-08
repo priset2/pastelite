@@ -9,6 +9,8 @@ struct ImageWorkbenchView: View {
     let item: ClipItem
     let onSave: (Data, Int, Int) -> Void
     let onCreateText: (String) -> Void
+    /// 放大到独立的大窗口里看
+    var onZoom: (() -> Void)? = nil
 
     private enum Mode { case browse, crop, annotate }
 
@@ -105,6 +107,12 @@ struct ImageWorkbenchView: View {
                 }
                 .onAppear { canvasSize = geo.size }
                 .onChange(of: geo.size) { _, size in canvasSize = size }
+                // 双击图片也能放大查看（只在浏览态；裁剪、标注时双击有别的用处）
+                .overlay {
+                    if mode == .browse, onZoom != nil {
+                        Color.clear.contentShape(Rectangle()).onTapGesture(count: 2) { onZoom?() }
+                    }
+                }
             }
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -328,6 +336,11 @@ struct ImageWorkbenchView: View {
     private var mainBar: some View {
         HStack(spacing: 10) {
             // 变换一组、编辑一组：两组之间留出间隔，避免七个图标糊成一排
+            if onZoom != nil {
+                ToolStrip {
+                    icon("plus.magnifyingglass", "放大查看") { onZoom?() }
+                }
+            }
             ToolStrip {
                 icon("rotate.left", "向左旋转") { rotate(false) }
                 icon("rotate.right", "向右旋转") { rotate(true) }
@@ -492,7 +505,7 @@ struct ImageWorkbenchView: View {
                 Text(extractionTitle).font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Button { showOCR = false } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .buttonStyle(PressFeedbackButtonStyle()).foregroundStyle(.secondary)
             }
             if ocrRunning {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -143,8 +143,8 @@ public final class ClipboardWatcher: ObservableObject {
         switch draft {
         case .ready(let payload):
             deliver(payload, source: source, refining: nil)
-        case .bitmap, .pdf:
-            // 转码、降采样、数页数是纯计算，放后台。大图要几百毫秒，放主线程上热键和面板都会卡住
+        case .bitmap, .pdf, .other:
+            // 转码、降采样、数页数、把没见过的内容写成文件，放后台。大图要几百毫秒，放主线程上热键和面板都会卡住
             computingInBackground += 1
             readQueue.async { [weak self] in
                 let payload = ClipboardReader.finish(draft)

@@ -448,7 +448,7 @@ private struct RecentRow: View {
             Button(role: .destructive) { onDelete() } label: {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressFeedbackButtonStyle())
             .opacity(0.6)
         }
         .padding(.vertical, 6)

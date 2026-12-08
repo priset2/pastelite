@@ -37,6 +37,8 @@ struct ClipCard: View {
     var onAddMarkedToStack: (() -> Void)? = nil
     var onDeleteMarked: (() -> Void)? = nil
     var onPasteAsFile: (() -> Void)? = nil
+    /// 保存到指定目录…
+    var onSaveToDirectory: (() -> Void)? = nil
     /// 设置里开了「单击直接粘贴」
     var singleClickPastes: Bool = false
     /// 废纸篓里的卡片：回车是恢复，右键菜单只有「恢复 / 彻底删除」
@@ -120,7 +122,10 @@ struct ClipCard: View {
                     }
                 }
                 if entry.canPasteAsFile, let onPasteAsFile {
-                    Button("粘贴为文件") { onPasteAsFile() }
+                    Button("粘贴为文件（生成文件卡片）") { onPasteAsFile() }
+                }
+                if entry.canSaveToDisk, let onSaveToDirectory {
+                    Button("保存到指定目录…") { onSaveToDirectory() }
                 }
                 Button("复制") { onCopy() }
                 if markedCount > 1, let onMergeCopy, let onAddMarkedToStack {
@@ -501,7 +506,7 @@ struct ClipCard: View {
             .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.6))
             .shadow(color: accent.opacity(0.28), radius: 6, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
         .help("粘贴这张卡片（也可以按 ↩）")
     }
 

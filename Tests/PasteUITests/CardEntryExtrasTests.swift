@@ -35,7 +35,9 @@ import Testing
         #expect(text.canPasteAsFile)
         #expect(rich.canPasteAsFile)
         #expect(!blank.canPasteAsFile)
-        #expect(!link.canPasteAsFile)
+        // 链接存成双击能打开的网页快捷方式，PDF 存成原文件
+        #expect(link.canPasteAsFile)
+        #expect(CardEntry.clip(ClipItem(kind: .pdf, text: "doc", pdfFileName: "a.pdf")).canPasteAsFile)
         #expect(!color.canPasteAsFile)
         #expect(image.canPasteAsFile)
         #expect(!lostImage.canPasteAsFile)

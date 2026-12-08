@@ -42,6 +42,6 @@ public final class MainWindowController {
         } else {
             window.makeKeyAndOrderFront(nil)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        AppActivator.activate()
     }
 }

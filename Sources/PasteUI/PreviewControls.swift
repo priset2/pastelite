@@ -1,4 +1,5 @@
 import SwiftUI
+import PasteCore
 
 /// 预览层的统一按钮：胶囊形、细描边、悬停才提亮，避免一排系统默认按钮铺满底部。
 struct PillButton: View {
@@ -39,7 +40,7 @@ struct PillButton: View {
             .overlay(Capsule().strokeBorder(stroke, lineWidth: 0.8))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.45)
         .onHover { hovering = $0 }
@@ -94,7 +95,7 @@ struct IconToolButton: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
         .help(help)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)

@@ -253,7 +253,8 @@ private final class Flag: @unchecked Sendable {
 
     @Test("文本 / 富文本 → TXT") func textBecomesTXT() {
         let service = PasteService(imageStore: ImageStore(directory: makeDir()))
-        let rich = ClipItem(kind: .richText, text: "带格式的文字", richTextData: Data("rtf".utf8))
+        // 带格式但没留下格式数据（旧卡片、同步来的卡片）：退回纯文本
+        let rich = ClipItem(kind: .richText, text: "带格式的文字")
         let proposal = service.fileProposal(for: rich)
         #expect(proposal?.type == UTType.plainText.identifier)
         #expect(proposal?.name.hasPrefix("PasteLite-") == true)
@@ -286,10 +287,39 @@ private final class Flag: @unchecked Sendable {
         #expect(board.string(forType: contentType) == UTType.png.identifier)
     }
 
-    @Test("链接、颜色、空白文本、文件卡没有文件形态") func unsupportedKinds() {
+    @Test("富文本 → RTF（只有 HTML 时存 HTML）") func richKeepsFormat() {
         let service = PasteService(imageStore: ImageStore(directory: makeDir()))
-        let items = [ClipItem(kind: .link, text: "https://a.com", urlString: "https://a.com"),
-                     ClipItem(kind: .color, colorHex: "#FFFFFF"),
+        let rtf = Data("rtf".utf8), html = Data("<b>x</b>".utf8)
+        let both = service.fileProposal(for: ClipItem(kind: .richText, text: "x", richTextData: rtf, htmlData: html))
+        #expect(both?.type == UTType.rtf.identifier)
+        #expect(both?.data == rtf)
+        let onlyHTML = service.fileProposal(for: ClipItem(kind: .richText, text: "x", htmlData: html))
+        #expect(onlyHTML?.name.hasSuffix(".html") == true)
+        #expect(onlyHTML?.data == html)
+    }
+
+    @Test("链接 → 双击能打开的网页快捷方式；PDF → 原文件") func linkAndPDF() throws {
+        let images = ImageStore(directory: makeDir())
+        let service = PasteService(imageStore: images)
+        let link = service.fileProposal(for: ClipItem(kind: .link, text: "https://a.com/x?a=1&b=2", urlString: "https://a.com/x?a=1&b=2"))
+        #expect(link?.name.hasSuffix(".webloc") == true)
+        let data = try #require(link?.data)
+        let object = try PropertyListSerialization.propertyList(from: data, format: nil)
+        let plist = try #require(object as? [String: String])
+        #expect(plist["URL"] == "https://a.com/x?a=1&b=2")
+
+        let pdf = try #require(images.url(for: "doc.pdf") as URL?)
+        try Data("%PDF-1.4".utf8).write(to: pdf)
+        let proposal = service.fileProposal(for: ClipItem(kind: .pdf, text: "doc", pdfFileName: "doc.pdf"))
+        #expect(proposal?.name.hasSuffix(".pdf") == true)
+        #expect(proposal?.data == Data("%PDF-1.4".utf8))
+        // 文件已经不在了（从别的设备同步来的卡片）：没有文件形态
+        #expect(service.fileProposal(for: ClipItem(kind: .pdf, text: "doc", pdfFileName: "gone.pdf")) == nil)
+    }
+
+    @Test("颜色、空白文本、文件卡、丢了文件的卡片没有文件形态") func unsupportedKinds() {
+        let service = PasteService(imageStore: ImageStore(directory: makeDir()))
+        let items = [ClipItem(kind: .color, colorHex: "#FFFFFF"),
                      ClipItem(kind: .text, text: "   \n"),
                      ClipItem(kind: .file, filePaths: ["/tmp/a"]),
                      ClipItem(kind: .image, imageFileName: "missing.png")]

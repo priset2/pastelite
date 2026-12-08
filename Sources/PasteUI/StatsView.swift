@@ -421,7 +421,7 @@ public final class StatsWindowController {
     public func show() {
         let window = ensureWindow()
         viewModel.refresh()
-        NSApp.activate(ignoringOtherApps: true)
+        AppActivator.activate()
         ScreenTargeting.center(window, preferredName: settings.preferredScreenName)
         window.makeKeyAndOrderFront(nil)
     }

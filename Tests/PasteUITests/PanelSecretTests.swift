@@ -23,11 +23,14 @@ private final class Gate: @unchecked Sendable {
             tombstoneStore: TombstoneStore(directory: dir), imageStore: imageStore, limit: 100
         )
         let defaults = UserDefaults(suiteName: "pastelite.tests.\(UUID().uuidString)")!
+        // 「粘贴为文件」写出来的文件指到临时目录，不去碰用户真正的数据目录
+        let service = PasteService(imageStore: imageStore)
+        service.exportDirectory = dir.appendingPathComponent("Exported")
         let viewModel = PanelViewModel(
             repository: repository,
             settings: AppSettings(defaults: defaults),
             registry: ModuleRegistry(),
-            pasteService: PasteService(imageStore: imageStore),
+            pasteService: service,
             categoryStore: CategoryStore(directory: dir),
             stackStore: StackStore(directory: dir)
         )
@@ -39,7 +42,7 @@ private final class Gate: @unchecked Sendable {
         return (viewModel, gate)
     }
 
-    // 测试里绝不接 onPaste / onPasteFile 之外的写出路径：copy、copyMerged 会写真实的系统剪贴板
+    // 测试里绝不接 onPaste 之外的写出路径：copy、copyMerged 会写真实的系统剪贴板
 
     /// 等到条件满足或超时。验证走的是异步任务，要等的是「结果出现了」，而不是「门禁被调用了」——
     /// 门禁返回和后续处理之间还隔一次调度，看门禁的调用记录会抢在结果前一步
@@ -109,31 +112,30 @@ private final class Gate: @unchecked Sendable {
         #expect(viewModel.stackItems.map(\.id) == [plain.id])
     }
 
-    @Test("粘贴为文件：只对有文件形态的卡片生效，Secret 先验证") func pasteAsFile() async {
+    @Test("粘贴为文件：没有文件形态的卡片给出提示，Secret 先验证才生成文件卡片") func pasteAsFile() async {
         let (viewModel, gate) = makeViewModel()
-        let text = viewModel.repository.add(ClipItem(kind: .text, text: "一段文字"))
-        let link = viewModel.repository.add(ClipItem(kind: .link, text: "https://a.com", urlString: "https://a.com"))
+        let color = viewModel.repository.add(ClipItem(kind: .color, text: "#FFFFFF", colorHex: "#FFFFFF"))
         let secret = viewModel.repository.add(ClipItem(kind: .text, text: "秘密文件内容", isSecret: true))
-        var files: [String] = []
-        viewModel.onPasteFile = { files.append($0.text ?? "") }
+        func fileCards() -> Int { viewModel.repository.items.filter { $0.kind == .file }.count }
 
-        viewModel.pasteAsFile(text)
-        #expect(files == ["一段文字"])
-        #expect(gate.reasons.isEmpty)
-
-        viewModel.pasteAsFile(link)
-        #expect(files.count == 1)
+        viewModel.pasteAsFile(color)
+        #expect(fileCards() == 0)
         #expect(viewModel.notice?.contains("不能以文件形式粘贴") == true)
 
         gate.allowed = false
         viewModel.pasteAsFile(secret)
         await wait { viewModel.notice?.contains("未通过验证") == true }
-        #expect(files.count == 1)
+        #expect(fileCards() == 0)
 
         gate.allowed = true
         viewModel.pasteAsFile(secret)
-        await wait { files.count == 2 }
-        #expect(files == ["一段文字", "秘密文件内容"])
+        await wait { fileCards() == 1 }
+        if case .clip(let selected)? = viewModel.selectedEntry {
+            #expect(selected.kind == .file)
+            #expect(FileManager.default.fileExists(atPath: selected.filePaths[0]))
+        } else {
+            Issue.record("生成的文件卡片没有被选中")
+        }
     }
 
     @Test("⌘⌫ 删除多选的卡片要按两次确认") func batchDeleteNeedsTwoPresses() {

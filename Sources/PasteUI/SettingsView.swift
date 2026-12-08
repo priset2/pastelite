@@ -294,7 +294,7 @@ private struct HotkeyTab: View {
                 keyRow("悬停", "选中卡片，并出现「粘贴」小按钮")
                 keyRow("单击 / 双击", "单击选中、双击复制（可在「通用」里改成单击直接粘贴）")
                 keyRow("⌘ 点击", "多选，可合并复制、批量加入队列或删除")
-                keyRow("右键", "转换并粘贴、粘贴为文件、板块、Secret、片段")
+                keyRow("右键", "转换并粘贴、粘贴为文件、保存到指定目录、板块、Secret、片段")
             }
         }
         .formStyle(.grouped)
@@ -374,7 +374,9 @@ private struct PrivacyTab: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressFeedbackButtonStyle())
+                        .hoverLift(scale: 1.18)
+                        .help("不再排除这个应用")
                     }
                 }
                 Button("添加应用…") { viewModel.addExcludedApp() }

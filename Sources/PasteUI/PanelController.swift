@@ -76,11 +76,15 @@ public final class PanelController: NSObject, NSWindowDelegate {
         }
 
         viewModel.onClose = { [weak self] in self?.hide() }
+        viewModel.onSaveToDirectory = { [weak self] item in self?.saveToDirectory(item) }
         viewModel.onPaste = { [weak self] item, plainText in self?.paste(item, plainText: plainText) }
-        viewModel.onPasteFile = { [weak self] item in self?.pasteFile(item) }
-        viewModel.onError = { [weak self] error in self?.showError(error) }
-        viewModel.snippetForm = { [weak self] fields, completion in
-            self?.presentSnippetForm(fields: fields, completion: completion)
+        // 大图查看窗因为点到别处而关掉时，面板已经不是关键窗口，一并收起
+        NotificationCenter.default.addObserver(forName: .imageViewerDidClose, object: nil, queue: .main) {
+            [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.panel.isVisible, !self.isHiding, !self.panel.isKeyWindow else { return }
+                self.hide()
+            }
         }
     }
 
@@ -121,7 +125,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
         layoutPanel()
         if resuming { panel.setFrameOrigin(NSPoint(x: restingFrame.minX, y: restingFrame.minY + resumeOffset)) }
         viewModel.markPresented()
-        NSApp.activate(ignoringOtherApps: true)
+        AppActivator.activate()
         if !resuming {
             // 从落点下方一点、完全透明开始，淡入的同时升到位
             panel.alphaValue = 0
@@ -333,7 +337,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
     /// 「粘贴后面板保持打开」：粘完把焦点收回面板。下一个粘贴目标仍然是打开面板前的那个应用
     private func regainFocus() {
         guard panel.isVisible, !isHiding else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        AppActivator.activate()
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -376,30 +380,72 @@ public final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 「粘贴为文件」：剪贴板里放的是一个文件承诺，再向目标应用发送 ⌘V。
-    /// 访达、邮件等收到的是 PasteLite-时间戳.png / .txt；文件在对方取用时才真正写出来
-    private func pasteFile(_ item: ClipItem) {
-        let target = previousApp
-        guard pasteService.writeFile(item) else {
-            viewModel.notify("这张卡片暂时不能以文件形式粘贴")
+    /// 「保存到指定目录…」。保存框贴在面板上（页面表单），面板本来就是活跃的，不用再切换前台。
+    /// 文件卡片是把文件本身拷过去（让你挑一个文件夹）；其余卡片是把内容写成一个新文件（让你挑位置和文件名）
+    private func saveToDirectory(_ item: ClipItem) {
+        let existing = item.filePaths.filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+        if item.kind == .file, !existing.isEmpty {
+            pickDirectory(for: existing)
             return
         }
-        let keepsOpen = viewModel.settings.keepPanelOpenAfterPaste
-        isPasting = true
-        if !keepsOpen { hide(animated: false) }
-        let service = pasteService
-        Task { [weak self] in
-            do {
-                try await service.paste(into: target)
-                self?.viewModel.pasteSucceeded()
-            } catch {
-                self?.viewModel.handlePasteFailure(error)
-            }
+        guard let file = pasteService.fileData(for: item) else {
+            viewModel.notify("这张卡片暂时不能保存")
+            return
+        }
+        let save = NSSavePanel()
+        save.nameFieldStringValue = file.name
+        save.canCreateDirectories = true
+        save.prompt = "保存"
+        if let last = lastSaveFolder { save.directoryURL = last }
+        formSheetDepth += 1
+        save.beginSheetModal(for: panel) { [weak self] response in
             guard let self else { return }
-            self.isPasting = false
-            if keepsOpen { self.regainFocus() }
+            self.formSheetDepth -= 1
+            self.panel.makeKey()
+            guard response == .OK, let url = save.url else { return }
+            do {
+                try file.data.write(to: url, options: .atomic)
+                self.lastSaveFolder = url.deletingLastPathComponent()
+                self.viewModel.notify("已保存：\(url.lastPathComponent)")
+            } catch {
+                self.showError(error)
+            }
         }
     }
+
+    /// 文件卡片：挑一个文件夹，把文件拷进去（同名不覆盖，依次加序号）
+    private func pickDirectory(for files: [URL]) {
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.allowsMultipleSelection = false
+        picker.canCreateDirectories = true
+        picker.prompt = "保存到这里"
+        if let last = lastSaveFolder { picker.directoryURL = last }
+        formSheetDepth += 1
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.formSheetDepth -= 1
+            self.panel.makeKey()
+            guard response == .OK, let folder = picker.url else { return }
+            var saved = 0
+            for source in files {
+                do {
+                    try FileManager.default.copyItem(at: source, to: ClipboardReader.uniqueURL(for: source.lastPathComponent, in: folder))
+                    saved += 1
+                } catch {
+                    self.showError(error)
+                }
+            }
+            if saved > 0 {
+                self.lastSaveFolder = folder
+                self.viewModel.notify("已把 \(saved) 个文件保存到「\(folder.lastPathComponent)」")
+            }
+        }
+    }
+
+    /// 上次保存到的文件夹；只在这台机器的内存里记着
+    private var lastSaveFolder: URL?
 
     private func showError(_ error: Error) {
         let alert = NSAlert(error: error)
@@ -408,12 +454,12 @@ public final class PanelController: NSObject, NSWindowDelegate {
             alert.informativeText = "请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 PasteLite，然后重新粘贴。"
             alert.addButton(withTitle: "打开系统设置")
             alert.addButton(withTitle: "稍后")
-            NSApp.activate(ignoringOtherApps: true)
+            AppActivator.activate()
             if alert.runModal() == .alertFirstButtonReturn {
                 PasteService.openAccessibilitySettings()
             }
         } else {
-            NSApp.activate(ignoringOtherApps: true)
+            AppActivator.activate()
             alert.runModal()
         }
     }
@@ -477,6 +523,8 @@ public final class PanelController: NSObject, NSWindowDelegate {
         // 刚弹出 0.35s 内的失焦不算：首次抢焦点时系统会先发一次 resignKey
         // 粘贴途中（目标应用被激活）和填空 sheet 打开时也不收起
         guard !isPasting, formSheetDepth == 0 else { return }
+        // 大图查看窗刚打开、抢走了键盘：面板留在原地，查看窗关掉后键盘会还回来
+        guard !ImageViewerWindow.isShowing else { return }
         guard Date().timeIntervalSince(shownAt) > 0.35 else { return }
         if panel.isVisible, !isHiding {
             hide()

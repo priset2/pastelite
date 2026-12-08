@@ -85,7 +85,7 @@ public struct StackWindowView: View {
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressFeedbackButtonStyle())
                 .help("收起队列")
 
                 Spacer(minLength: 0)
@@ -99,7 +99,7 @@ public struct StackWindowView: View {
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressFeedbackButtonStyle())
                 .help(viewModel.reordering ? "完成调整" : "调整顺序")
             }
         }
@@ -165,14 +165,14 @@ public struct StackWindowView: View {
         HStack(spacing: 8) {
             if !viewModel.rows.isEmpty {
                 Button("全部粘贴") { onPasteAll() }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Palette.stack)
                     .help("按顺序粘贴队列里的全部卡片")
             }
             if viewModel.canUndo {
                 Button("撤销") { onUndo() }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .help("把刚粘贴的卡片放回队列")
@@ -180,7 +180,7 @@ public struct StackWindowView: View {
             Spacer(minLength: 0)
             if !viewModel.rows.isEmpty {
                 Button("清空") { confirmingClear = true }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .help("清空队列")
@@ -336,7 +336,7 @@ private struct StackRowView: View {
                 .background(Circle().fill(Color.primary.opacity(0.07)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressFeedbackButtonStyle())
         .foregroundStyle(enabled ? Color.secondary : Color.secondary.opacity(0.3))
         .disabled(!enabled)
     }

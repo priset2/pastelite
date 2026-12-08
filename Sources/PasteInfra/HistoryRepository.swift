@@ -37,11 +37,15 @@ public final class HistoryRepository: ObservableObject {
     private let actionSnapshot = SnapshotBox<ActionCard>()
     private let trashStore: JSONFileStore<TrashEntry>?
     private let trashSnapshot = SnapshotBox<TrashEntry>()
+    /// PasteLite 自己生成的文件（「粘贴为文件」、没见过的种类存下来的）；卡片彻底删掉时一并删
+    private let managedFiles: ManagedFiles?
 
     /// - Parameter trashStore: 废纸篓落盘位置；传 nil 表示只在内存里留着（测试用）
     public init(store: HistoryPersisting, actionStore: ActionCardPersisting? = nil,
                 tombstoneStore: TombstoneStore? = nil, trashStore: JSONFileStore<TrashEntry>? = nil,
-                imageStore: ImageStore, limit: Int, retentionDays: Int = 0, saveDelay: TimeInterval = 0.8) {
+                imageStore: ImageStore, limit: Int, retentionDays: Int = 0, saveDelay: TimeInterval = 0.8,
+                managedFiles: ManagedFiles? = nil) {
+        self.managedFiles = managedFiles
         self.store = store
         self.actionStore = actionStore
         self.tombstoneStore = tombstoneStore
@@ -295,6 +299,25 @@ public final class HistoryRepository: ObservableObject {
         if let name = item.pdfFileName, !others.contains(where: { $0.id != item.id && $0.pdfFileName == name }) {
             imageStore.delete(fileName: name)
         }
+        deleteManagedFiles(of: item, others: others)
+    }
+
+    /// 删掉卡片指向的、PasteLite 自己生成的文件。只动自己目录里的；从访达复制来的文件永远不碰
+    private func deleteManagedFiles(of item: ClipItem, others: [ClipItem]) {
+        managedFiles?.delete(item.filePaths) { path in
+            others.contains { $0.id != item.id && $0.filePaths.contains(path) }
+        }
+    }
+
+    /// 启动时和之后每天一次：清掉两个目录里没有任何卡片引用、也不是刚写出来的文件
+    @discardableResult
+    public func purgeUnreferencedFiles(now: Date = Date()) -> Int {
+        guard let managedFiles else { return 0 }
+        var referenced = Set<String>()
+        for item in items + trash.map(\.item) {
+            for path in item.filePaths { referenced.insert(URL(fileURLWithPath: path).standardizedFileURL.path) }
+        }
+        return managedFiles.purgeUnreferenced(referenced: referenced, now: now)
     }
 
     /// 合并其它设备同步来的条目，返回新合入的条数
@@ -417,6 +440,8 @@ public final class HistoryRepository: ObservableObject {
                !trash.contains(where: { $0.item.id != item.id && $0.item.pdfFileName == name }) {
                 imageStore.delete(fileName: name)
             }
+            // 被限额、保留时长、同步淘汰出历史的卡片不进废纸篓，是彻底没了：文件一并删
+            deleteManagedFiles(of: item, others: items + trash.map(\.item))
         }
     }
 

@@ -44,6 +44,8 @@ public final class PasteService: PasteExecuting {
     private var lastWrittenItemID: UUID?
 
     private let imageStore: ImageStore
+    /// 「粘贴为文件」写出来的文件放在这里。测试里指到临时目录，不去碰用户真正的数据目录
+    public var exportDirectory: URL = AppPaths.applicationSupport.appendingPathComponent("导出的文件", isDirectory: true)
 
     public init(imageStore: ImageStore) {
         self.imageStore = imageStore
@@ -125,14 +127,7 @@ public final class PasteService: PasteExecuting {
 
     /// 这张卡片能不能以文件形式粘贴（图片、有文字的文本 / 富文本）。只做判断，不读图片数据
     public func canWriteAsFile(_ item: ClipItem) -> Bool {
-        switch item.kind {
-        case .image:
-            return item.imageFileName.map { FileManager.default.fileExists(atPath: imageStore.url(for: $0).path) } ?? false
-        case .text, .richText:
-            return !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .link, .color, .pdf, .file:
-            return false
-        }
+        fileProposal(for: item) != nil
     }
 
     /// 以「文件」形式写入剪贴板：图片 → PNG，文本 → TXT。
@@ -164,14 +159,66 @@ public final class PasteService: PasteExecuting {
             guard let name = item.imageFileName,
                   let data = try? Data(contentsOf: imageStore.url(for: name)) else { return nil }
             return ("PasteLite-\(stamp).png", UTType.png.identifier, data)
-        case .text, .richText:
+        case .text:
             let text = item.text ?? ""
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return ("PasteLite-\(stamp).txt", UTType.plainText.identifier, Data(text.utf8))
-        case .link, .color, .pdf, .file:
-            // PDF 和文件卡本身就是以文件形式写出的；链接、颜色没有对应的文件形态
+        case .richText:
+            // 带格式：有 RTF 存 RTF，只有 HTML 存 HTML，都没有退回纯文本
+            if let rtf = item.richTextData, !rtf.isEmpty {
+                return ("PasteLite-\(stamp).rtf", UTType.rtf.identifier, rtf)
+            }
+            if let html = item.htmlData, !html.isEmpty {
+                return ("PasteLite-\(stamp).html", UTType.html.identifier, html)
+            }
+            let text = item.text ?? ""
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return ("PasteLite-\(stamp).txt", UTType.plainText.identifier, Data(text.utf8))
+        case .pdf:
+            guard let name = item.pdfFileName,
+                  let data = try? Data(contentsOf: imageStore.url(for: name)) else { return nil }
+            return ("PasteLite-\(stamp).pdf", UTType.pdf.identifier, data)
+        case .link:
+            // 网址：存成双击就能打开的网页快捷方式
+            guard let address = item.urlString ?? item.text, URL(string: address)?.scheme != nil else { return nil }
+            let escaped = address.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            let webloc = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict><key>URL</key><string>\(escaped)</string></dict></plist>
+            """
+            return ("PasteLite-\(stamp).webloc", UTType.propertyList.identifier, Data(webloc.utf8))
+        case .color, .file:
+            // 颜色没有对应的文件形态；文件卡本身就是文件
             return nil
         }
+    }
+
+    /// 「粘贴为文件」：把卡片写成一个真正的文件，做成一张文件卡片排在面板最前面。
+    /// 之后它和从访达里复制的文件一样：粘贴时交给对方的是这个文件。
+    /// 图片 → PNG，文本 → TXT；没有文件形态的卡片（链接、颜色）返回 nil
+    public func exportAsFileCard(_ item: ClipItem, now: Date = Date()) -> ClipItem? {
+        guard let file = fileData(for: item) else { return nil }
+        let directory = exportDirectory
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = Self.uniqueURL(for: file.name, in: directory)
+            try file.data.write(to: url, options: .atomic)
+            return ClipItem(createdAt: now, kind: .file, filePaths: [url.path], sourceName: "PasteLite")
+        } catch {
+            return nil
+        }
+    }
+
+    /// 同名的文件已经存在时依次加 -1、-2
+    static func uniqueURL(for fileName: String, in directory: URL) -> URL {
+        ClipboardReader.uniqueURL(for: fileName, in: directory)
+    }
+
+    /// 「粘贴为文件」要写出的文件名和内容；没有文件形态时为 nil
+    public func fileData(for item: ClipItem) -> (name: String, data: Data)? {
+        guard let proposal = fileProposal(for: item) else { return nil }
+        return (proposal.name, proposal.data)
     }
 
     private static let fileStamp: DateFormatter = {

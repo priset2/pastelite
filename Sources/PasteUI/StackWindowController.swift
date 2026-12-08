@@ -238,12 +238,12 @@ public final class StackWindowController: NSObject {
             alert.informativeText = "请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 PasteLite，然后重新粘贴。"
             alert.addButton(withTitle: "打开系统设置")
             alert.addButton(withTitle: "稍后")
-            NSApp.activate(ignoringOtherApps: true)
+            AppActivator.activate()
             if alert.runModal() == .alertFirstButtonReturn {
                 PasteService.openAccessibilitySettings()
             }
         } else {
-            NSApp.activate(ignoringOtherApps: true)
+            AppActivator.activate()
             alert.runModal()
         }
     }

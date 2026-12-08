@@ -36,7 +36,7 @@ public final class SettingsWindowController {
     public func show(tab: SettingsTab = .general) {
         router.tab = tab
         let window = ensureWindow()
-        NSApp.activate(ignoringOtherApps: true)
+        AppActivator.activate()
         ScreenTargeting.center(window, preferredName: viewModel.settings.preferredScreenName)
         window.makeKeyAndOrderFront(nil)
     }

@@ -113,3 +113,94 @@ import Testing
         #expect(!ClipboardReader.containsHeavyTypes(text))
     }
 }
+
+/// 没见过的种类也不丢：只要系统叫得出名字，就原样存成文件做成文件卡片。
+/// 写出目录指到临时目录，不碰用户真正的数据目录
+@MainActor
+@Suite("剪贴板读取：没见过的种类", .serialized) struct ClipboardReaderOtherTypesTests {
+    /// 在临时目录里建一个具名粘贴板，同时把写出目录指过去；`defer { restore() }`
+    private func makePasteboard(_ saved: inout URL?) -> NSPasteboard {
+        saved = ClipboardReader.otherContentDirectory
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pastelite.tests.other.\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        ClipboardReader.otherContentDirectory = dir
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("pastelite.tests.otherpb.\(UUID().uuidString)"))
+        pasteboard.clearContents()
+        return pasteboard
+    }
+
+    private func restore(_ saved: URL?) {
+        let dir = ClipboardReader.otherContentDirectory
+        guard dir.path.contains("pastelite.tests.other."), let saved else { return }
+        try? FileManager.default.removeItem(at: dir)
+        ClipboardReader.otherContentDirectory = saved
+    }
+
+    @Test("名片、压缩包这类内容：原样存成文件，文件名带对的后缀") func storedAsFile() throws {
+        var saved: URL?
+        let pasteboard = makePasteboard(&saved)
+        defer { restore(saved) }
+        let vcard = Data("BEGIN:VCARD\nEND:VCARD\n".utf8)
+        pasteboard.setData(vcard, forType: .init("public.vcard"))
+
+        let draft = try #require(ClipboardReader.draft(from: pasteboard))
+        guard case .other(let data, let fileName) = draft else { Issue.record("应该走「没见过的种类」这条路"); return }
+        #expect(data == vcard)
+        #expect(fileName.hasSuffix(".vcf"))
+        guard case .files(let urls)? = ClipboardReader.finish(draft) else { Issue.record("做完之后应该是一张文件卡片"); return }
+        let url = try #require(urls.first)
+        #expect(try Data(contentsOf: url) == vcard)
+
+        // 再写一次：同名不覆盖
+        guard case .files(let second)? = ClipboardReader.finish(draft) else { Issue.record("应该是一张文件卡片"); return }
+        #expect(second.first != url)
+    }
+
+    @Test("系统也不认识的结构、来源信息不算内容；标记为不该记录的照旧不记") func rejectsJunk() {
+        var saved: URL?
+        let pasteboard = makePasteboard(&saved)
+        defer { restore(saved) }
+        pasteboard.setData(Data([1, 2, 3]), forType: .init("dyn.xxx"))
+        pasteboard.setData(Data([1]), forType: .init("org.nspasteboard.source"))
+        #expect(ClipboardReader.draft(from: pasteboard) == nil)
+
+        pasteboard.clearContents()
+        pasteboard.setData(Data("x".utf8), forType: .init("public.vcard"))
+        pasteboard.setData(Data("x".utf8), forType: .init("org.nspasteboard.ConcealedType"))
+        #expect(ClipboardReader.draft(from: pasteboard) == nil)
+    }
+
+    @Test("只放 UTF-16 文本的应用：照样读成文字") func utf16Text() throws {
+        var saved: URL?
+        let pasteboard = makePasteboard(&saved)
+        defer { restore(saved) }
+        let text = "你好，剪贴板"
+        pasteboard.setData(try #require(text.data(using: .utf16)), forType: .init("public.utf16-plain-text"))
+        guard case .text(let read)? = ClipboardReader.read(from: pasteboard) else { Issue.record("应该读成文字"); return }
+        #expect(read == text)
+    }
+
+    @Test("只声明「这是一种文本」的应用（表格复制出来的 CSV、JSON、源代码）：读成文字") func anyTextType() {
+        var saved: URL?
+        let pasteboard = makePasteboard(&saved)
+        defer { restore(saved) }
+        pasteboard.setData(Data("名称,数量\n苹果,3\n".utf8), forType: .init("public.comma-separated-values-text"))
+        guard case .text(let read)? = ClipboardReader.read(from: pasteboard) else { Issue.record("应该读成文字"); return }
+        #expect(read == "名称,数量\n苹果,3\n")
+    }
+
+    @Test("只放富文本、不放纯文本：从富文本里取出文字") func richWithoutPlain() throws {
+        var saved: URL?
+        let pasteboard = makePasteboard(&saved)
+        defer { restore(saved) }
+        let attributed = NSAttributedString(string: "带格式的文字")
+        let rtf = try #require(attributed.rtf(from: NSRange(location: 0, length: attributed.length), documentAttributes: [:]))
+        pasteboard.setData(rtf, forType: .rtf)
+        guard case .rich(let plain, let kept, let html)? = ClipboardReader.read(from: pasteboard) else {
+            Issue.record("应该读成富文本"); return
+        }
+        #expect(plain == "带格式的文字")
+        #expect(kept == rtf)
+        #expect(html == nil)
+    }
+}

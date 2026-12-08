@@ -94,11 +94,23 @@ public enum CardEntry: Identifiable, Hashable {
         switch item.kind {
         case .image:
             return item.imageFileName != nil
-        case .text, .richText:
+        case .text:
             return !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .richText:
+            return !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || item.richTextData != nil || item.htmlData != nil
+        case .link, .pdf:
+            return true
         default:
             return false
         }
+    }
+
+    /// 能不能「保存到指定目录」：有文件形态的卡片可以；文件卡片只要文件还在，就把文件本身拷过去
+    public var canSaveToDisk: Bool {
+        if canPasteAsFile { return true }
+        guard case .clip(let item) = self, item.kind == .file else { return false }
+        return item.filePaths.contains { FileManager.default.fileExists(atPath: $0) }
     }
 
     /// 二维码里要放的内容：链接放地址，其余放纯文本；没有可放的内容时为 nil

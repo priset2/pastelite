@@ -25,7 +25,7 @@ struct NativeTranslateView: View {
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFeedbackButtonStyle())
                     .foregroundStyle(.secondary)
             }
 

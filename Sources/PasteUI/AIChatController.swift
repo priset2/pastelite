@@ -19,7 +19,7 @@ public final class AIChatController {
     /// 打开窗口；带模板时立刻用内容发起一次提问
     public func show(template: AIPromptTemplate? = nil, content: String? = nil) {
         let panel = ensurePanel()
-        NSApp.activate(ignoringOtherApps: true)
+        AppActivator.activate()
         position(panel)
         panel.makeKeyAndOrderFront(nil)
 
