@@ -23,11 +23,11 @@ jobs:
       matrix:
         include:
           - name: Apple Silicon · macOS 26
-            runner: macos-26-arm64
-          - name: Apple Silicon · macOS 15
-            runner: macos-15-arm64
-          - name: Intel · macOS 26
             runner: macos-26
+          - name: Apple Silicon · macOS 15
+            runner: macos-15
+          - name: Intel · macOS 26
+            runner: macos-26-intel
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

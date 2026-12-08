@@ -21,7 +21,9 @@ env:
 jobs:
   release:
     name: 构建并发布 · 通用二进制
-    runs-on: macos-26-arm64
+    # GitHub 托管的 macOS 构建机标签：Apple Silicon 是 macos-26，Intel 是 macos-26-intel。
+    # 没有「-arm64」后缀的标签；写错不会报错，任务只会永远排队
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Checkout
